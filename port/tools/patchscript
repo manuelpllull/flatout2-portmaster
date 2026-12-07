@@ -1,0 +1,105 @@
+#!/bin/bash
+# First launch: build fo2.aarch64 on this console from the player's own FlatOut2.exe and d3dx9_30.dll (PortMaster
+# patcher, or the text console without it). Nothing of the game ships with the port; everything here is made from
+# the player's files with the kit in fo2kit.squashfs (fo2recomp, clang, the runtime's sources).
+#   1. lift: fo2recomp reads the two files and writes C and Cranelift objects into build/  (R36S: about 14 min)
+#   2. compile + link: the kit's build.sh, as many compiles at a time as free memory allows (R36S: about 14 min)
+# Resumable: a run cut short (power loss, crash, the player quitting) keeps a finished lift and every compiled
+# object. Called by "FlatOut 2.sh" with GAMEDIR, EXE, DLL and FO2_STAMP set; ESUDO for the kit's mount.
+
+cd "$GAMEDIR" || exit 1
+KITSQ="$GAMEDIR/fo2kit.squashfs"
+KIT="/tmp/fo2kit"
+WORK="$GAMEDIR/build"
+LOG="$GAMEDIR/build.log"            # what the screen shows
+DETAIL="$GAMEDIR/build-detail.log"  # everything the lift and the compiler print
+exec > >(tee -a "$LOG") 2>&1
+touch "$GAMEDIR/build.ran"
+echo "== $(date): building fo2.aarch64 ($FO2_STAMP)" >> "$DETAIL"
+echo "Building FlatOut 2 from your game files."
+
+fail() { echo "PATCH_FAIL_MSG:$1"; echo "$1"; echo "Patching process failed!"; $ESUDO umount "$KIT" 2>/dev/null; exit 1; }
+
+[ -f "$KITSQ" ] || fail "fo2kit.squashfs is missing: install the port again."
+[ -n "$EXE" ] && [ -f "$EXE" ] && [ -n "$DLL" ] && [ -f "$DLL" ] || fail "FlatOut2.exe or d3dx9_30.dll is missing in ports/flatout2/gamedata."
+
+# Space: the C, the objects and the program take about 300 MB while building (PC: 180 MB of C, 25 MB of work files,
+# 55 MB of objects, the 39 MB program); all but the program is deleted at the end.
+FREE_MB=$(df -Pm "$GAMEDIR" | awk 'NR == 2 { print $4 }')
+NEED_MB=400; [ -d "$WORK" ] && NEED_MB=$(( NEED_MB - $(du -sm "$WORK" | cut -f1) ))
+[ -n "$FREE_MB" ] && [ "$FREE_MB" -lt "$NEED_MB" ] && fail "Not enough space on the card: the first launch needs about 400 MB free (${FREE_MB} MB now)."
+
+# Battery: about 30 minutes of every core at full speed. Below 30% the charger must be in.
+for ps in /sys/class/power_supply/*; do
+  [ "$(cat "$ps/type" 2>/dev/null)" = Battery ] || continue
+  cap=$(cat "$ps/capacity" 2>/dev/null); st=$(cat "$ps/status" 2>/dev/null)
+  echo "Battery: ${cap:-?}% ($st)"
+  case "$st" in Charging|Full) ;; *)
+    [ -n "$cap" ] && [ "$cap" -lt 30 ] && fail "The battery is at ${cap}%: charge it to 30% or plug in the charger, then start FlatOut 2 again." ;;
+  esac
+  break
+done
+
+$ESUDO mkdir -p "$KIT"
+$ESUDO umount "$KIT" 2>/dev/null
+$ESUDO mount -t squashfs -o loop,ro "$KITSQ" "$KIT" || fail "Could not mount fo2kit.squashfs (squashfs support is needed)."
+
+# A protected or packed exe (a DRM wrapper) cannot be lifted, and the port does not remove protections.
+"$KIT/bin/fo2recomp" check-exe "$EXE" > /dev/null 2> "$WORK.check" || {
+  msg=$(head -1 "$WORK.check"); msg=${msg#"$EXE: "}; rm -f "$WORK.check"
+  fail "This FlatOut2.exe cannot be used: $msg."
+}
+rm -f "$WORK.check"
+
+# A build made from other files (another exe, another kit) is started again.
+if [ -d "$WORK" ] && [ "$(cat "$WORK/stamp" 2>/dev/null)" != "$FO2_STAMP" ]; then
+  echo "An earlier build was for other files: starting again."
+  rm -rf "$WORK"
+fi
+mkdir -p "$WORK" && echo "$FO2_STAMP" > "$WORK/stamp" || fail "Could not write to ports/flatout2/build."
+
+# Memory: 4 Cranelift threads peak at 424 MB (R36S), 1 at 309 MB.
+AVAIL=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)
+echo "Free memory: ${AVAIL} MB; space: ${FREE_MB} MB"
+[ -z "$FO2_THREADS" ] && [ "${AVAIL:-0}" -lt 560 ] && export FO2_THREADS=1
+
+# 1. lift (an unfinished lift starts over: its files are only complete together)
+if [ ! -f "$WORK/lift.done" ]; then
+  echo "Step 1 of 2: translating the game's code (about 15 minutes on an R36S) ..."
+  rm -rf "$WORK/work" "$WORK/gen" "$WORK/hdr" "$WORK/out"
+  "$KIT/bin/fo2recomp" pipeline --exe "$EXE" --dll "$DLL" --work "$WORK/work" --gen "$WORK/gen" --headers "$WORK/hdr" \
+      --config "$KIT/src/config" --split-bytes 600000 --merge-shared --clif 2>&1 | tee -a "$DETAIL" \
+    | grep --line-buffered -E '^== [^:]*$|lift done|error|panic'
+  [ "${PIPESTATUS[0]}" = 0 ] || fail "Translating the code failed (see ports/flatout2/build-detail.log)."
+  rm -rf "$WORK/work"   # discovery catalogs: only the lift reads them
+  sync                  # on the card before the mark: a power cut must not leave a marked lift half written
+  touch "$WORK/lift.done"
+fi
+
+# 2. compile + link (build.sh keeps every object newer than its source, so it carries on where it stopped; if a
+#    resumed run fails, an object a power cut left half written may be the cause: all are compiled again, once)
+echo "Step 2 of 2: compiling (about 15 minutes on an R36S) ..."
+compile() {
+  sh "$KIT/build.sh" "$KIT" "$WORK/gen" "$WORK/hdr" "$WORK/out" 2>&1 | tee -a "$DETAIL" \
+    | grep --line-buffered -E '^  \[|^runtime:|^link|FAILED|KILLED|error' \
+    | sed -u -e 's/^  \[\([0-9]*\)\/\([0-9]*\)\]$/  game code: \1 of \2 files/' \
+             -e 's/^runtime:.*/  the port'"'"'s runtime (about 4 minutes on an R36S) .../' -e 's/^link$/  linking .../'
+  [ "${PIPESTATUS[0]}" = 0 ] && [ -f "$WORK/out/fo2.aarch64" ]
+}
+RESUMED=0; [ -d "$WORK/out" ] && RESUMED=1
+if ! compile; then
+  [ "$RESUMED" = 1 ] || fail "Compiling failed (see ports/flatout2/build-detail.log)."
+  echo "The compile carried on from an earlier run failed: compiling everything again ..."
+  rm -rf "$WORK/out"
+  compile || fail "Compiling failed (see ports/flatout2/build-detail.log)."
+fi
+
+cp -f "$WORK/out/fo2.aarch64" "$GAMEDIR/fo2.aarch64.part" && chmod +x "$GAMEDIR/fo2.aarch64.part" \
+  && mv -f "$GAMEDIR/fo2.aarch64.part" "$GAMEDIR/fo2.aarch64" || fail "Could not install fo2.aarch64."
+echo "$FO2_STAMP" > "$GAMEDIR/fo2.built.part" && mv -f "$GAMEDIR/fo2.built.part" "$GAMEDIR/fo2.built" || fail "Could not write fo2.built."
+sync
+# the C and the objects are only needed to build: free the space
+rm -rf "$WORK" "$GAMEDIR/build.ran"
+$ESUDO umount "$KIT"
+echo "== $(date): done"
+echo "Patching completed successfully!"
