@@ -1,5 +1,3 @@
-![FlatOut 2](images/flatout2-banner.jpg)
-
 # FlatOut 2 for ARM64 handhelds
 
 FlatOut 2 (PC) statically recompiled to native ARM64 Linux, as a PortMaster port. You provide the game files; at the first launch the port builds the game from them on your console (about 35 minutes on an R36S, once). The port itself contains nothing of the game.
