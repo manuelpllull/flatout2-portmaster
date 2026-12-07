@@ -1,0 +1,8 @@
+# Cross-build for the handhelds: clang 18 + lld against a Debian bullseye arm64 sysroot (glibc 2.31).
+#   FO2_SYSROOT=<sysroot> cargo build --release --target aarch64-unknown-linux-gnu
+[target.aarch64-unknown-linux-gnu]
+linker = "tools/aarch64-clang.sh"
+
+[env]
+CC_aarch64_unknown_linux_gnu = { value = "tools/aarch64-clang.sh", relative = true }
+AR_aarch64_unknown_linux_gnu = "llvm-ar-18"

@@ -1,0 +1,30 @@
+[package]
+name = "fo2recomp"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Rust port of the FlatOut 2 lift pipeline (pcrecomp disasm32/lift32 and the port's scripts), byte-identical to the Python"
+
+[[bin]]
+name = "fo2recomp"
+path = "src/main.rs"
+
+[dependencies]
+# capstone 5.0.7, the version the Python tools run with (capstone-sys 0.18 bundles 5.0.6).
+# Vendored from the Burnout 3 port (burnout3-portmaster/xrecomp/vendor/capstone-sys, MIT).
+capstone-sys = { path = "vendor/capstone-sys", default-features = false, features = ["full", "arch_x86"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+# feature "clif": the Cranelift backend (`lift --clif`, src/clifgen.rs) and the `clif-bench` spike
+cranelift-codegen = { version = "0.138", optional = true, default-features = false, features = ["std", "arm64"] }
+cranelift-frontend = { version = "0.138", optional = true }
+cranelift-module = { version = "0.138", optional = true }
+cranelift-object = { version = "0.138", optional = true }
+
+[features]
+clif = ["dep:cranelift-codegen", "dep:cranelift-frontend", "dep:cranelift-module", "dep:cranelift-object"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+debug = false
