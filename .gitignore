@@ -7,6 +7,9 @@ recomp_*.c
 recomp_*.h
 recomp_dispatch.c
 recomp_imports.c
+# page hashes, imports and switch tables of the lifted exe (fo2recomp pipeline --headers, scripts/make_*.py)
+fo2_exe_profile.h
+fo2_text_tables.h
 *lift_stats.json
 d3dx_recomp_*
 FlatOut2.exe
