@@ -14,6 +14,10 @@ d3dx9_30.dll
 *.bfs
 gamedata/
 
+# The recompiler's own headers match recomp_*.h above but are source, not generated from the game
+!runtime/sdk/include/recomp32/recomp_types.h
+!runtime/sdk/include/recomp32/recomp_simd.h
+
 # Artwork taken from the game (EmulationStation images)
 port/*.png
 port/images/
