@@ -539,8 +539,9 @@ void serviceGuestSound();
 extern "C" int nfs_fx_cap_depth;
 extern "C" void nfs_fx_capture(uint32_t token,const uint32_t* args,uint32_t count,int deferred);
 void guestFrameLog();
+extern "C" void fo2Autosteer();   // FO2_AUTOSTEER (tests), below (C name: this is inside a namespace)
 void d3dDispatch(){uint32_t args[32];std::memcpy(args,ptr(g_esp+4,48),48);uint32_t count=0;uint32_t token=d3dToken;
-    if(token==0x7e002110u)guestFrameLog();
+    if(token==0x7e002110u){guestFrameLog();fo2Autosteer();}
     if(__builtin_expect(nfs_fx_cap_depth!=0,0))nfs_fx_capture(token,nullptr,0,0);  // effect state memo: not replayable
     // Fast path: a queued (or filtered) call other than Present returns straight away.
     if(parallelGuest&&token!=0x7e002110u){uint32_t result;
@@ -1465,6 +1466,63 @@ void setGuestPaused(bool paused) {guestPaused=paused;}
 bool guestDrivingControls() {return inputDrivingMode.load();}
 extern "C" int nfsGuestDriving(){return inputDrivingMode.load()?1:0;}
 extern "C" void nfsGuestFramePresented(){guestFramePresented();}
+// FO2_AUTOSTEER=1 (tests only): drives the player's car in races, so frame-rate tests see a car in the pack (overtakes,
+// crashes, the camera on the track) instead of one held on the throttle against a wall. At each Present (game thread):
+// the game object (0x8E8410), its player host (+0x9B8), the players (+0x14..+0x18); the player on this machine (type 1
+// at +0x36C) and its car (+0x33C); a car's world matrix at +0x1B0 (rows: right, up, forward, position) and its velocity
+// at +0x280 (FlatOut 2 1.2, nya-common-fo2's Car.h). It steers toward the nearest other car ahead (the AI cars follow
+// the track), with the throttle (A) held, and presses reset (Y) after 3 s nearly stopped. The stick's X axis, A and Y
+// reach the game through padItemValue (guest_input.inc). FO2_AUTOSTEER_GAIN (default 1.6, negative flips the side):
+// stick per radian. [FO2 AUTOSTEER] lines every 300 frames.
+extern "C" void fo2Autosteer(){
+    static const bool on=[]{const char* e=std::getenv("FO2_AUTOSTEER");return e&&e[0]=='1';}();
+    static const float gain=[]{const char* e=std::getenv("FO2_AUTOSTEER_GAIN");return e?float(std::atof(e)):1.6f;}();
+    if(!on||!memory)return;
+    const auto off=[]{autoSteerActive.store(false,std::memory_order_relaxed);};
+    if(!fo2InRace()){off();return;}
+    const auto rf=[](uint32_t va){uint32_t raw=read32(va);float v;std::memcpy(&v,&raw,4);return v;};
+    const uint32_t game=read32(0x8E8410u);
+    if(!game||!memory->readable(game+0x9B8,4)){off();return;}
+    const uint32_t host=read32(game+0x9B8);
+    if(!host||!memory->readable(host+0x14,8)){off();return;}
+    const uint32_t first=read32(host+0x14),last=read32(host+0x18);
+    if(last<=first||last-first>4*16||!memory->readable(first,last-first)){off();return;}
+    uint32_t mine=0;uint32_t others[16];unsigned nOthers=0;
+    for(uint32_t p=first;p<last;p+=4){
+        const uint32_t pl=read32(p);
+        if(!pl||!memory->readable(pl,0x6E0))continue;
+        const uint32_t car=read32(pl+0x33C);
+        if(!car||!memory->readable(car+0x1B0,0xE0))continue;
+        if(read32(pl+0x36C)==1&&!mine)mine=car;else others[nOthers++]=car;
+    }
+    if(!mine){off();return;}
+    float R[3],F[3],P[3],V[3];
+    for(int k=0;k<3;++k){R[k]=rf(mine+0x1B0+4*k);F[k]=rf(mine+0x1D0+4*k);P[k]=rf(mine+0x1E0+4*k);V[k]=rf(mine+0x280+4*k);}
+    float bestDist=200.f,along=0,side=0;bool found=false;
+    for(unsigned i=0;i<nOthers;++i){
+        float d[3];for(int k=0;k<3;++k)d[k]=rf(others[i]+0x1E0+4*k)-P[k];
+        const float a=d[0]*F[0]+d[1]*F[1]+d[2]*F[2],sd=d[0]*R[0]+d[1]*R[1]+d[2]*R[2],dist=std::sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]);
+        if(a>4.f&&dist<bestDist){bestDist=dist;along=a;side=sd;found=true;}
+    }
+    const float angle=found?std::atan2(side,along):0.f;
+    const float steer=std::max(-1.f,std::min(1.f,gain*angle));
+    const float speed=std::sqrt(V[0]*V[0]+V[1]*V[1]+V[2]*V[2]);
+    using clk=std::chrono::steady_clock;
+    static clk::time_point stuckSince{},lastReset{},resetUntil{};static unsigned resets=0;
+    const auto now=clk::now();
+    if(speed>1.5f)stuckSince={};
+    else if(stuckSince==clk::time_point{})stuckSince=now;
+    else if(now-stuckSince>std::chrono::seconds(3)&&now-lastReset>std::chrono::seconds(5)){resetUntil=now+std::chrono::milliseconds(300);lastReset=now;stuckSince={};++resets;}
+    autoSteerX.store(steer,std::memory_order_relaxed);
+    autoSteerButtons.store(1u|(now<resetUntil?8u:0u),std::memory_order_relaxed);
+    autoSteerActive.store(true,std::memory_order_relaxed);
+    static unsigned n=0;
+    if(n++%300==0){
+        const float fv=speed>0.5f?(F[0]*V[0]+F[1]*V[1]+F[2]*V[2])/speed:0.f;
+        NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"NFSU2","[FO2 AUTOSTEER] pos %.1f %.1f %.1f, forward %.2f %.2f %.2f, speed %.1f m/s (along forward %.2f); %u other cars, target %s %.1f m at %.0f deg, stick %.2f; resets %u",
+            P[0],P[1],P[2],F[0],F[1],F[2],speed,fv,nOthers,found?"ahead":"none",bestDist,angle*57.2958f,steer,resets);
+    }
+}
 // FO2_CPUID_EDX_OFF=<hex>: CPUID leaf 1 EDX bits the guest does not see (26 = SSE2: its video decoder then
 // takes another IDCT path). g_cpuid_edx1 is the lifted code's mask (recomp_types.h, constant-initialized).
 extern "C" uint32_t g_cpuid_edx1;

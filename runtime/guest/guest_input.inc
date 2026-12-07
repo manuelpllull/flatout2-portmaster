@@ -31,6 +31,8 @@ struct InputObject {
 // stick, Rz centred; buttons A B X Y LB RB Back Start LS RS; one POV hat.
 struct InputPad {float axis[6]{};uint32_t buttons=0;int hatX=0,hatY=0;};
 InputPad inputPad;bool inputPadConnected=false;
+// FO2_AUTOSTEER (tests, guest_runtime.cpp fo2Autosteer): while it drives, the stick's X axis, buttons ORed in, hat centred
+std::atomic<bool> autoSteerActive{false};std::atomic<float> autoSteerX{0.f};std::atomic<uint32_t> autoSteerButtons{0};
 std::atomic<int> inputPadAcquired{0};
 std::array<uint8_t,16> directInputGuid(uint32_t data1){
     std::array<uint8_t,16> guid={0,0,0,0,0xf3,0xc9,0xcf,0x11,0xbf,0xc7,0x44,0x45,0x53,0x54,0,0};
@@ -58,7 +60,7 @@ uint32_t padItemValue(const InputObject& object,const InputFormatObject& item){
     uint32_t index=(item.type>>8)&0xffff,category=item.type&0xff;
     if(category&3){
         if(index>5)return 0;
-        float v=inputPad.axis[index];
+        float v=index==0&&autoSteerActive.load(std::memory_order_relaxed)?autoSteerX.load(std::memory_order_relaxed):inputPad.axis[index];
         float dz=object.deadZone[index]/10000.f,sat=std::max(object.saturation[index]/10000.f,dz+0.01f);
         float magnitude=std::fabs(v);magnitude=magnitude<=dz?0.f:std::min(1.f,(magnitude-dz)/(sat-dz));
         v=v<0?-magnitude:magnitude;
@@ -66,11 +68,12 @@ uint32_t padItemValue(const InputObject& object,const InputFormatObject& item){
         return static_cast<uint32_t>(static_cast<int32_t>(std::lround(lo+(v+1.0)*0.5*(hi-lo))));
     }
     if(category&0x10){
-        if(index||(!inputPad.hatX&&!inputPad.hatY))return 0xffffffffu;
+        if(index||(!inputPad.hatX&&!inputPad.hatY)||autoSteerActive.load(std::memory_order_relaxed))return 0xffffffffu;
         static const uint32_t angles[3][3]={{31500,0,4500},{27000,0xffffffffu,9000},{22500,18000,13500}};
         return angles[inputPad.hatY+1][inputPad.hatX+1];
     }
-    return index<10&&(inputPad.buttons>>index&1)?0x80u:0u;
+    const uint32_t buttons=inputPad.buttons|(autoSteerActive.load(std::memory_order_relaxed)?autoSteerButtons.load(std::memory_order_relaxed):0u);
+    return index<10&&(buttons>>index&1)?0x80u:0u;
 }
 std::map<uint32_t,InputObject> inputObjects;
 std::map<uint32_t,uint32_t> inputMethodCalls;
