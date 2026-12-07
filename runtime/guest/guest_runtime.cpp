@@ -538,10 +538,11 @@ void serviceGuestSound();
 // D3D9 methods read at most args[0..9]: copy 12.
 extern "C" int nfs_fx_cap_depth;
 extern "C" void nfs_fx_capture(uint32_t token,const uint32_t* args,uint32_t count,int deferred);
-void guestFrameLog();
+void guestFrameLog();void guestFramePresented();   // guest_kernel.inc
 extern "C" void fo2Autosteer();   // FO2_AUTOSTEER (tests), below (C name: this is inside a namespace)
 void d3dDispatch(){uint32_t args[32];std::memcpy(args,ptr(g_esp+4,48),48);uint32_t count=0;uint32_t token=d3dToken;
-    if(token==0x7e002110u){guestFrameLog();fo2Autosteer();}
+    // Every Present lands here (d3dDispatchFromCallVa too): the game clock's frame boundary (guest_kernel.inc).
+    if(token==0x7e002110u){guestFrameLog();guestFramePresented();fo2Autosteer();}
     if(__builtin_expect(nfs_fx_cap_depth!=0,0))nfs_fx_capture(token,nullptr,0,0);  // effect state memo: not replayable
     // Fast path: a queued (or filtered) call other than Present returns straight away.
     if(parallelGuest&&token!=0x7e002110u){uint32_t result;
@@ -1465,7 +1466,6 @@ void quiesceGuestFilesForExit(int timeoutMs){
 void setGuestPaused(bool paused) {guestPaused=paused;}
 bool guestDrivingControls() {return inputDrivingMode.load();}
 extern "C" int nfsGuestDriving(){return inputDrivingMode.load()?1:0;}
-extern "C" void nfsGuestFramePresented(){guestFramePresented();}
 // FO2_AUTOSTEER=1 (tests only): drives the player's car in races, so frame-rate tests see a car in the pack (overtakes,
 // crashes, the camera on the track) instead of one held on the throttle against a wall. At each Present (game thread):
 // the game object (0x8E8410), its player host (+0x9B8), the players (+0x14..+0x18); the player on this machine (type 1

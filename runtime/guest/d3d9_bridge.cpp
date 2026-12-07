@@ -493,10 +493,8 @@ bool dispatchGuestD3D9TryDefer(uint32_t token,const uint32_t* args,uint32_t* arg
 }
 
 // Diagnostics: NFSU2_COM_FAILS=1 logs COM calls whose result looks like a failing HRESULT.
-extern "C" void nfsGuestFramePresented();   // guest_kernel.inc: the game's clock, held back on slow frames
 uint32_t dispatchGuestD3D9(uint32_t token,const uint32_t* args,uint32_t* argumentCount){
     uint32_t result;
-    if(token==methodBase+2*4096+17*16)nfsGuestFramePresented();   // IDirect3DDevice9::Present
 #if defined(NFS_R36S)
     if(rt::enabled){
         uint32_t kind=(token-methodBase)/4096,method=((token-methodBase)%4096)/16;

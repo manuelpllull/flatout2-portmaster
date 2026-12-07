@@ -256,24 +256,58 @@ void cpInfo() {
     uint32_t out=arg(1);std::memset(ptr(out,20),0,20);write32(out,cp==65001?4:1);*static_cast<char*>(ptr(out+4,1))='?';ret(1,2);
 }
 uint64_t realCounter() {return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());}
-// The game's clock, held back on slow frames. FlatOut 2 steps its physics at a fixed rate and catches up with
-// all the time a frame took: on the handheld a slow race frame meant more physics steps in the next one, which
-// was slower still (after a 130 s pause, frames of 20-25 s that never recovered). At each Present, the part of
-// the frame beyond FO2_MAX_FRAME_MS (default 50; 0 = real time) is taken off the clock: the game runs in slow
-// motion while it cannot keep up, instead of sinking. The clock never goes back.
-std::atomic<uint64_t> clockOffset{0};
+// The game's clock, held back on slow race frames. FlatOut 2 steps its physics at a fixed 100 Hz and catches up with
+// all the time a frame took, so a slow frame makes the next one run more steps and be slower still: on the R36S in the
+// pack the slowest 1% of frames were such chains (5-7 steps, 47-60 ms; after a 130 s pause, frames of 20-25 s that
+// never recovered). In a race the clock follows real time for up to FO2_MAX_FRAME_MS (default 40; 0 = real time)
+// after each frame is shown, then holds until the next one is: a frame never brings more game time than that (40 ms =
+// 4 physics steps), and the game runs briefly in slow motion instead of sinking. The clock is continuous and never
+// goes back; it holds at most until 1 s after the last frame shown, then follows real time again, and it is not held
+// outside races (loading screens, menus, the pause menu). Until 2.3 the time was taken off after the frame, as a jump
+// back that froze the clock (the game stalled waiting for it), on a path that parallel guest threads never took.
+struct GameClock {std::mutex m;uint64_t baseReal=0,baseVirt=0;bool hold=false;};
+GameClock gameClock;
+uint64_t gameClockCap(){
+    static const uint64_t cap=[]{const char* e=std::getenv("FO2_MAX_FRAME_MS");return uint64_t(e?std::strtoul(e,nullptr,10):40)*1000000ull;}();
+    return cap;
+}
+uint64_t gameTimeAt(uint64_t real){   // gameClock.m held
+    if(!gameClock.baseReal)return real;
+    if(real<=gameClock.baseReal)return gameClock.baseVirt;
+    const uint64_t e=real-gameClock.baseReal;
+    if(!gameClock.hold)return gameClock.baseVirt+e;
+    const uint64_t cap=gameClockCap(),release=1000000000ull;
+    return gameClock.baseVirt+(e<=cap?e:e<release?cap:e-(release-cap));
+}
 uint64_t counter() {
     static std::atomic<uint64_t> last{0};
-    uint64_t now=realCounter()-clockOffset.load(std::memory_order_relaxed),seen=last.load(std::memory_order_relaxed);
+    uint64_t now;
+    {std::lock_guard<std::mutex> l(gameClock.m);now=gameTimeAt(realCounter());}
+    uint64_t seen=last.load(std::memory_order_relaxed);
     while(now>seen&&!last.compare_exchange_weak(seen,now,std::memory_order_relaxed)){}
     return now>seen?now:seen;
 }
-void guestFramePresented() {   // nfsGuestFramePresented (guest_runtime.cpp), from the D3D9 bridge's Present
-    static const uint64_t cap=[]{const char* e=std::getenv("FO2_MAX_FRAME_MS");return uint64_t(e?std::strtoul(e,nullptr,10):50)*1000000ull;}();
-    static uint64_t previous=0;
-    const uint64_t now=realCounter();
-    if(cap&&previous&&now-previous>cap)clockOffset.fetch_add(now-previous-cap,std::memory_order_relaxed);
-    previous=now;
+// At each Present (d3dDispatch, guest_runtime.cpp): the next frame's game time starts here. [FO2 CLOCK] every 600
+// frames when the clock was held: how many frames and how much game time.
+void guestFramePresented() {
+    if(!gameClockCap())return;
+    static uint64_t heldNs=0,heldFrames=0,frames=0;
+    {
+        std::lock_guard<std::mutex> l(gameClock.m);
+        const uint64_t r=realCounter();
+        if(gameClock.baseReal&&r>gameClock.baseReal){
+            const uint64_t v=gameTimeAt(r),e=r-gameClock.baseReal;
+            if(v-gameClock.baseVirt<e){heldNs+=e-(v-gameClock.baseVirt);++heldFrames;}
+            gameClock.baseVirt=v;
+        }else if(!gameClock.baseReal)gameClock.baseVirt=r;
+        gameClock.baseReal=r;
+        gameClock.hold=fo2InRace();
+    }
+    if(++frames%600==0&&heldFrames){
+        std::printf("[FO2 CLOCK] last 600 frames: %llu held back by FO2_MAX_FRAME_MS=%llu (game time %.0f ms behind real time)\n",
+                    static_cast<unsigned long long>(heldFrames),static_cast<unsigned long long>(gameClockCap()/1000000),heldNs/1e6);
+        heldNs=heldFrames=0;
+    }
 }
 // FO2_FRAME_LOG=1, at each Present: the frame's time and the physics steps (10 ms of game time each) it ran.
 std::atomic<uint32_t> physicsSteps{0};
@@ -296,17 +330,18 @@ void tickCount() {ret(static_cast<uint32_t>(counter()/1000000),0);}
 // A real spin also lasts: the streak must span 2 ms. Timing code (sub_00578A30 / sub_00578980 around physics
 // work) reads the counter dozens of times in quick succession; with the count alone it slept 1 ms several
 // times per race frame (~1.4% of the game thread, and 30+ ms sleep hitches).
+// (The streak is timed in real time: the game clock may be held, guestFramePresented.)
 uint64_t qpcRead() {
-    uint64_t now=counter();
+    const uint64_t real=realCounter();
     static thread_local uint64_t lastRead=0,streakStart=0;
-    if(now-lastRead>20000)qpcStreak=0;
-    if(!qpcStreak)streakStart=now;
-    lastRead=now;
-    if(++qpcStreak>=64&&now-streakStart>=2000000){
+    if(real-lastRead>20000)qpcStreak=0;
+    if(!qpcStreak)streakStart=real;
+    lastRead=real;
+    if(++qpcStreak>=64&&real-streakStart>=2000000){
         qpcStreak=0;if(nfsIsGameThread())nfsWaitAdd(7,1000000);
-        yieldGuestMachine(1);now=counter();lastRead=now;  // without the machine (parallel guest): a plain 1 ms sleep
+        yieldGuestMachine(1);lastRead=realCounter();  // without the machine (parallel guest): a plain 1 ms sleep
     }
-    return now;
+    return counter();
 }
 void performanceCounter() {const uint64_t now=qpcRead();std::memcpy(ptr(arg(0),8),&now,8);ret(1,1);}
 void performanceFrequency() {uint64_t frequency=1000000000;std::memcpy(ptr(arg(0),8),&frequency,8);ret(1,1);}
