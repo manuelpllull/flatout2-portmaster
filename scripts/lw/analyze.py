@@ -21,8 +21,12 @@ ITAILC = re.compile(r'RECOMP_ITAIL\(0x([0-9A-Fa-f]{8})u?\)')
 GOTO = re.compile(r'goto (L_[0-9A-F]{8});')
 RD = re.compile(r'(?:_st|g_st_i64)\[(\d)\]|fp_xch\((\d)\)')
 BAD = ('RECOMP_HOOK(', 'CPUID', 'RECOMP_UNIMPL', '__asm', 'RECOMP_REGS_OUT()', 'RECOMP_REGS_IN()')
+# One source file in memory at a time, read again on every pass (on a 1 GB handheld the whole lifted C
+# and its parse do not fit: 1.2 GB on the PC). Same functions, same order as holding them all.
+FILES = sorted(glob.glob(GEN + '/*recomp_[0-9]*.c'))
 funcs = {}
-for f in sorted(glob.glob(GEN + '/*recomp_[0-9]*.c')):
+def load(f):
+    funcs.clear(); parsed.clear()
     s = open(f).read()
     ms = list(FUNC.finditer(s))
     for i, m in enumerate(ms):
@@ -114,9 +118,12 @@ def analyze(name, deltas):
 deltas = {}; info = {}
 for it in range(20):
     changed = 0
-    for n in funcs:
-        r = analyze(n, deltas); info[n] = r
-        if r['delta'] is not None and deltas.get(n) != r['delta']: deltas[n] = r['delta']; changed += 1
+    for f in FILES:
+        load(f)
+        for n in funcs:
+            r = analyze(n, deltas); info[n] = r
+            if r['delta'] is not None and deltas.get(n) != r['delta']: deltas[n] = r['delta']; changed += 1
+    funcs.clear(); parsed.clear()
     print('pass', it, 'known deltas', len(deltas), 'changed', changed, file=sys.stderr)
     if not changed: break
 json.dump(info, open(sys.argv[2], 'w'))

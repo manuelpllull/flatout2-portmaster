@@ -1,0 +1,164 @@
+diff --git a/tools/disasm/disasm32.py b/tools/disasm/disasm32.py
+index 2026e51..f7c3e8a 100644
+--- a/tools/disasm/disasm32.py
++++ b/tools/disasm/disasm32.py
+@@ -6,6 +6,7 @@ function boundaries via recursive descent.
+ 
+ import re
+ import struct
++import sys
+ from dataclasses import dataclass, field
+ from typing import Optional
+ from capstone import Cs, CS_ARCH_X86, CS_MODE_32, CS_GRP_JUMP, CS_GRP_CALL, CS_GRP_RET, CS_GRP_INT
+@@ -80,7 +81,7 @@ def prologue_starts(data, code_start):
+     return found
+ 
+ 
+-@dataclass
++@dataclass(slots=True)
+ class Instruction:
+     address: int
+     size: int
+@@ -137,7 +138,7 @@ class Instruction:
+         return f"0x{self.address:08X}: {self.mnemonic} {self.op_str}"
+ 
+ 
+-@dataclass
++@dataclass(slots=True)
+ class BasicBlock:
+     start: int
+     end: int  # address past last instruction
+@@ -150,7 +151,35 @@ class BasicBlock:
+         return self.instructions[-1] if self.instructions else None
+ 
+ 
+-@dataclass
++class LiteInsn:
++    """What lean discovery keeps of one decoded instruction (shared by every walk through it)."""
++    __slots__ = ("address", "size", "mnemonic", "op_str", "target", "mem0", "imms")
++
++    def __init__(self, ins):
++        self.address = ins.address
++        self.size = ins.size
++        self.mnemonic = sys.intern(ins.mnemonic)
++        self.op_str = ins.op_str if ins.mnemonic in COND_JUMPS else ""
++        ops = ins.operands
++        op0 = ops[0] if ops else None
++        self.target = op0.imm & 0xFFFFFFFF if op0 is not None and op0.type == X86_OP_IMM else None
++        self.mem0 = ((op0.mem.scale, op0.mem.index, op0.mem.disp)
++                     if op0 is not None and op0.type == X86_OP_MEM else None)
++        self.imms = tuple(op.imm & 0xFFFFFFFF for op in ops if op.type == X86_OP_IMM) if ops else ()
++
++    is_call = Instruction.is_call
++    is_ret = Instruction.is_ret
++    is_cond_jump = Instruction.is_cond_jump
++    is_uncond_jump = Instruction.is_uncond_jump
++    is_jump = Instruction.is_jump
++    is_terminator = Instruction.is_terminator
++    end_address = Instruction.end_address
++
++    def get_branch_target(self):
++        return self.target
++
++
++@dataclass(slots=True)
+ class Function:
+     address: int
+     end: int = 0
+@@ -224,6 +253,9 @@ SCAN_WINDOW = 8192
+ 
+ class Disassembler:
+     def __init__(self, pe_data: bytes, image_base: int, sections: list):
++        self.lean = False          # find_functions(release_operands=True): see LiteInsn
++        self._icache = {}          # address -> LiteInsn, or None where nothing decodes
++        self._bcache = {}          # (start, end, successors, is_exit) -> shared BasicBlock
+         """
+         pe_data: raw bytes of the PE file
+         image_base: PE image base address
+@@ -427,6 +459,21 @@ class Disassembler:
+         data = self.read_bytes(va, max_bytes)
+         if data is None:
+             return
++        if self.lean:
++            # Each address decodes the same way whatever window it is in, as long as
++            # the instruction fits in the window: decode it once, keep a LiteInsn.
++            end, a, cache = va + len(data), va, self._icache
++            while a < end:
++                ins = cache.get(a, cache)
++                if ins is cache:
++                    one = self.read_bytes(a, 16)
++                    got = next(decode(self.md, one, a), None) if one else None
++                    ins = cache[a] = LiteInsn(got) if got is not None else None
++                if ins is None or a + ins.size > end:
++                    return
++                yield ins
++                a += ins.size
++            return
+ 
+         for insn in decode(self.md, data, va):
+             yield Instruction(
+@@ -446,6 +493,14 @@ class Disassembler:
+         surface at runtime as unresolved dispatches. Stop at the first entry that
+         is not a code address -- that is where the table ends.
+         """
++        if type(insn) is LiteInsn:
++            if insn.mem0 is None:
++                return []
++            scale, index, disp = insn.mem0
++            if scale != 4 or not index:
++                return []
++            return table_entries(self.read_bytes, disp & 0xFFFFFFFF,
++                                 self.is_code_address, limit)
+         if not insn.operands:
+             return []
+         op = insn.operands[0]
+@@ -583,6 +638,10 @@ class Disassembler:
+                     break
+ 
+             if block.instructions:
++                if self.lean:
++                    block.instructions = tuple(block.instructions)
++                    block = self._bcache.setdefault(
++                        (block.start, block.end, tuple(block.successors), block.is_exit), block)
+                 func.blocks[leader] = block
+ 
+         # Calculate function end
+@@ -711,6 +770,7 @@ class Disassembler:
+ 
+         Returns dict of addr -> Function.
+         """
++        self.lean = bool(release_operands)
+         print(f"[*] Scanning for call targets in 0x{code_start:08X}-0x{code_end:08X}...")
+         call_targets = self.find_branch_targets(code_start, code_end)
+         print(f"[*] Found {len(call_targets)} potential call targets")
+@@ -842,12 +902,16 @@ class Disassembler:
+               for func in new_funcs:
+                   for b in func.blocks.values():
+                       for ins in b.instructions:
+-                          if ins.is_call or ins.is_jump or not ins.operands:
++                          if ins.is_call or ins.is_jump:
+                               continue
+-                          for op in ins.operands:
+-                              if op.type != X86_OP_IMM:
+-                                  continue
+-                              tgt = op.imm & 0xFFFFFFFF
++                          if type(ins) is LiteInsn:
++                              imms = ins.imms
++                          elif not ins.operands:
++                              continue
++                          else:
++                              imms = [op.imm & 0xFFFFFFFF for op in ins.operands
++                                      if op.type == X86_OP_IMM]
++                          for tgt in imms:
+                               if tgt in queued or tgt in functions:
+                                   continue
+                               if not self.is_code_address(tgt):
+@@ -879,7 +943,7 @@ class Disassembler:
+               # `if len(ops) == 2` is false and the instruction vanishes, no
+               # error. That lifts an image to a third of its real size, with the
+               # gotos and every instruction that has an operand quietly missing.
+-              if release_operands:
++              if release_operands and not self.lean:
+                   for func in new_funcs:
+                       for b in func.blocks.values():
+                           for ins in b.instructions:

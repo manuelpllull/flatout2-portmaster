@@ -33,6 +33,8 @@ NFSU2's own notes follow.
 Everything written here is derived from the game binary and is gitignored.
 """
 import json, os, sys, time, collections
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from catalog_io import write_catalog, iter_functions   # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PCRECOMP = os.environ.get("PCRECOMP", os.path.normpath(os.path.join(HERE, "..", "..", "pcrecomp")))
@@ -75,19 +77,22 @@ def cmd_catalog(exe, seeds_path, out):
             rescued += 1
     if rescued:
         print(f"[*] {rescued} dropped seeds with a function prologue decoded on their own")
-    doc = {"exe": os.path.basename(exe), "image_base": info.image_base,
-           "code_start": info.code_start, "code_end": info.code_end,
-           "functions": []}
-    for f in sorted(funcs.values(), key=lambda f: f.address):
-        doc["functions"].append({
-            "address": f.address, "end": f.end, "size": f.size,
-            "entry_kind": f.entry_kind, "is_thunk": f.is_thunk,
-            "jump_targets": sorted(f.jump_targets),
-            "calls_to": sorted(f.calls_to),
-            "blocks": [[b.start, b.end, sorted(set(b.successors)), int(b.is_exit)]
-                       for b in sorted(f.blocks.values(), key=lambda b: b.start)],
-        })
-    json.dump(doc, open(out, "w"))
+    head = {"exe": os.path.basename(exe), "image_base": info.image_base,
+            "code_start": info.code_start, "code_end": info.code_end}
+    # Written one function at a time (same bytes as json.dump of the whole document): d3dx9_30.dll's
+    # catalog holds 4.8 million blocks, too many to build as one document on a 1 GB handheld.
+    def entries():
+        for a in sorted(funcs):
+            f = funcs[a]
+            yield {
+                "address": f.address, "end": f.end, "size": f.size,
+                "entry_kind": f.entry_kind, "is_thunk": f.is_thunk,
+                "jump_targets": sorted(f.jump_targets),
+                "calls_to": sorted(f.calls_to),
+                "blocks": [[b.start, b.end, sorted(set(b.successors)), int(b.is_exit)]
+                           for b in sorted(f.blocks.values(), key=lambda b: b.start)],
+            }
+    write_catalog(out, head, entries())
     print(f"[*] wrote {out}")
 
 

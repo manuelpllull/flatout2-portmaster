@@ -10,6 +10,8 @@ bytes of a kept function (callbacks pushed as arguments, vtables stored in const
 brings in all its entries). A function missing at run time stops with "ICALL unresolved <address>".
 """
 import bisect, json, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from catalog_io import iter_functions, read_head, write_catalog   # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PCRECOMP = os.environ.get("PCRECOMP", os.path.normpath(os.path.join(HERE, "..", "..", "pcrecomp")))
@@ -26,21 +28,37 @@ code = [(base + s.VirtualAddress, base + s.VirtualAddress + s.Misc_VirtualSize)
 in_code = lambda va: any(lo <= va < hi for lo, hi in code)
 dword = lambda va: int.from_bytes(img[va - base:va - base + 4], "little")
 
-cat = json.load(open(cat_path))
-funcs = sorted(cat["functions"], key=lambda f: f["address"])
+# Streamed (scripts/catalog_io.py), with identical blocks shared: d3dx9_30.dll's full catalog lists
+# 4.8 million blocks of which ~130,000 differ (overlapping pseudo-functions decoded from data).
+head = read_head(cat_path)
+shared, owners = {}, {}
+funcs = []
+for f in iter_functions(cat_path):
+    a = f["address"]
+    blocks = []
+    for s, e, succ, x in f["blocks"]:
+        key = (s, e, tuple(succ), x)
+        b = shared.get(key)
+        if b is None:
+            b = shared[key] = key
+            owners[(s, e)] = []
+        owners[(s, e)].append(a)
+        blocks.append(b)
+    f["blocks"] = blocks
+    funcs.append(f)
+funcs.sort(key=lambda f: f["address"])
 starts = [f["address"] for f in funcs]
 by_addr = {f["address"]: f for f in funcs}
 
-# functions holding an address (by their blocks), through a 4 KB page index
+# functions holding an address (by their blocks), through a 4 KB page index of the distinct blocks
 pages = {}
-for f in funcs:
-    for s, e, _succ, _x in f["blocks"]:
-        for pg in range(s >> 12, ((e - 1) >> 12) + 1):
-            pages.setdefault(pg, []).append((s, e, f["address"]))
+for (s, e), who in owners.items():
+    for pg in range(s >> 12, ((e - 1) >> 12) + 1):
+        pages.setdefault(pg, []).append((s, e, who))
 holder_cache = {}
 def holder(va):
     if va not in holder_cache:
-        holder_cache[va] = {a for s, e, a in pages.get(va >> 12, ()) if s <= va < e}
+        holder_cache[va] = {a for s, e, who in pages.get(va >> 12, ()) if s <= va < e for a in who}
     return holder_cache[va]
 
 # A pointer is followed as code only where a function plausibly starts (prepare_module.py's rule): the
@@ -131,7 +149,7 @@ while todo:
         else:
             todo.extend(holder(t))
 
-cat["functions"] = [f for f in funcs if f["address"] in kept]
-json.dump(cat, open(out_path, "w"))
-size = sum(f["size"] for f in cat["functions"])
+out_funcs = [f for f in funcs if f["address"] in kept]
+write_catalog(out_path, head, out_funcs)     # the same bytes as json.dump of the filtered document
+size = sum(f["size"] for f in out_funcs)
 print(f"[*] kept {len(kept)} of {len(funcs)} functions ({size:,} bytes of code) -> {out_path}")

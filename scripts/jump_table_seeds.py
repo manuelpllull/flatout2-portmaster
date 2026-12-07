@@ -12,7 +12,9 @@ writes each target as a seed, in the format of pcrecomp's vtable_scan/rtti seeds
 pcrecomp's discovery misses some tables: their targets were only labels inside one function, so an
 indirect jump through the table from another lifted function had nowhere to go ("ITAIL unresolved").
 """
-import json, struct, sys
+import json, os, struct, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from catalog_io import iter_functions   # noqa: E402
 import pefile
 from capstone import Cs, CS_ARCH_X86, CS_MODE_32
 from capstone.x86 import X86_OP_MEM
@@ -27,7 +29,8 @@ def main(exe, catalog, out):
     md = Cs(CS_ARCH_X86, CS_MODE_32)
     md.detail = True
     tables, seeds = set(), {}
-    blocks = {(b[0], b[1]) for f in json.load(open(catalog))["functions"] for b in f["blocks"]}
+    # streamed: d3dx9_30.dll's catalog is ~200 MB of JSON (scripts/catalog_io.py)
+    blocks = {(b[0], b[1]) for f in iter_functions(catalog) for b in f["blocks"]}
     for start, end in sorted(blocks):
         for ins in md.disasm(img[start - base:end - base], start):
             if ins.mnemonic != "jmp" or len(ins.operands) != 1 or ins.operands[0].type != X86_OP_MEM:
