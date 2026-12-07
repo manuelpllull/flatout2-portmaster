@@ -1474,6 +1474,9 @@ static const int cpuidMaskInit=[]{
 // config/hooks.txt: 0x56C850 is FlatOut 2's physics step, which runs only while a race is on (not in the menus,
 // nor in the race's pause menu). The pad's buttons mean different keys there (host/sdl_gamepad.h).
 std::atomic<int64_t> lastRacePhysics{0};
+// Physics steps since launch, for the [FO2 FRAMES] report (d3d9_gles/frame_stats.h): steps per frame shown.
+static std::atomic<uint64_t> physicsStepsAll{0};
+extern "C" uint64_t fo2PhysicsStepsTotal(){return physicsStepsAll.load(std::memory_order_relaxed);}
 extern "C" int fo2_video_available(void);      // native/fo2_video.c
 extern "C" void fo2_video_close(uint32_t player);
 static uint32_t fo2ModeWidth=0,fo2ModeHeight=0;   // the adapter mode being filtered (recomp_hook, 0x5B06FA / 0x5B0716)
@@ -1665,7 +1668,7 @@ static void fo2EngineSoundGuard(){
 }
 extern "C" void recomp_hook(uint32_t va){
     if(va==0x0056C850u){
-        lastRacePhysics.store(std::chrono::steady_clock::now().time_since_epoch().count(),std::memory_order_relaxed);physicsSteps.fetch_add(1,std::memory_order_relaxed);
+        lastRacePhysics.store(std::chrono::steady_clock::now().time_since_epoch().count(),std::memory_order_relaxed);physicsSteps.fetch_add(1,std::memory_order_relaxed);physicsStepsAll.fetch_add(1,std::memory_order_relaxed);
         // FO2_PHYSICS_HALF=1: the game runs a tick every 10 ms and steps its physics world in each. The world step takes
         // its time step as an argument ([esp+8], 0.01) and its forces are computed inside it: here it runs one tick in
         // two with 0.02, the cars' own logic staying at 100 Hz. Slow CPUs only: the handling can change.

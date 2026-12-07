@@ -9,6 +9,7 @@ bool fo2InRace();   // guest_runtime.cpp: FlatOut 2 is in a race
 extern "C" { unsigned long long g_nfs_call_count = 0; }   // lifted calls (guest objects built with -DNFS_COUNT_CALLS)
 #include "vkbd.h"
 #include "vkbd_font.h"
+#include "frame_stats.h"
 
 bool guestDrivingControls();  // guest_runtime.cpp: the game is reading driving controls
 
@@ -1158,6 +1159,7 @@ static void threadMain() {
         scaleBlit(it.tex, it.bw, it.bh, it.sw, it.sh, prog, texLoc, it.frame);
         SDL_GL_SwapWindow(S.window);
         const auto t2 = clk::now();
+        fo2_frames::onShown(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(t2.time_since_epoch()).count()));
         {
             // With three buffers a buffer is released one presentation later (at once when nothing else is queued): the
             // render thread clears a buffer whole when it takes it (Present), and on the Mali that clear could overtake
@@ -2108,24 +2110,35 @@ STDMETHODIMP IDirect3DDevice9GLES::Present(const RECT* pSourceRect, const RECT* 
     if (slowRaceMs > 0 && guestDrivingControls()) std::this_thread::sleep_for(std::chrono::milliseconds(slowRaceMs));
     if (!g_paceOnGameThread) nfsEmulatePace();
     {
-        // CPU time of the presenting (game) thread vs wall time, averaged over 120 frames. This is the
-        // number that matters for the R36S: the VM's GPU is software (llvmpipe), the device's is a Mali.
-        static double cpuAcc = 0, wallAcc = 0, glAcc = 0, drawAcc = 0;
+        // CPU time of the game thread and of this (presenting) thread vs wall time, averaged over 120 frames. With the
+        // D3D9 render thread (the default) Present runs on it, so until 2.3 the "game-thread CPU" of this line was the
+        // render thread's; the game thread's own is read through its CPU clock (Linux: clock id from the thread id).
+        static double cpuAcc = 0, gameAcc = 0, wallAcc = 0, glAcc = 0, drawAcc = 0;
         drawAcc += frameDraws;
-        static timespec lastCpu{}, lastWall{};
-        timespec cpu{}, wall{};
+        static timespec lastCpu{}, lastWall{}, lastGame{};
+        timespec cpu{}, wall{}, game{};
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu);
         clock_gettime(CLOCK_MONOTONIC, &wall);
+        static const long selfTid = static_cast<long>(syscall(SYS_gettid));
+        const long gameTid = g_gameTid.load();
+        const bool gameIsSelf = !gameTid || gameTid == selfTid;
+        if (gameIsSelf) game = cpu;
+        else if (clock_gettime(static_cast<clockid_t>((~static_cast<unsigned>(gameTid) << 3) | 6), &game) != 0) game = cpu;
         if (lastWall.tv_sec) {
             cpuAcc += (cpu.tv_sec - lastCpu.tv_sec) * 1e3 + (cpu.tv_nsec - lastCpu.tv_nsec) / 1e6;
             wallAcc += (wall.tv_sec - lastWall.tv_sec) * 1e3 + (wall.tv_nsec - lastWall.tv_nsec) / 1e6;
+            if (lastGame.tv_sec || lastGame.tv_nsec) gameAcc += (game.tv_sec - lastGame.tv_sec) * 1e3 + (game.tv_nsec - lastGame.tv_nsec) / 1e6;
         }
         lastCpu = cpu;
         lastWall = wall;
+        lastGame = game;
         if (frame % 120 == 0 && wallAcc > 0) {
+            char renderPart[96] = "presenting thread";
+            if (!gameIsSelf) std::snprintf(renderPart, sizeof renderPart, "render thread, %.2f ms/frame of CPU in all", cpuAcc / 120.0);
             std::printf("[NFSU2 PERF] frame=%u game-thread CPU %.2f ms/frame, wall %.2f ms/frame (%.1f fps), %.0f draws/frame,"
-                        " %.2f ms/frame of CPU inside the GL driver (presenting thread)\n", frame,
-                        cpuAcc / 120.0, wallAcc / 120.0, 120000.0 / wallAcc, drawAcc / 120.0, glsc::driverNs() / 1e6 / 120.0);
+                        " %.2f ms/frame of CPU inside the GL driver (%s)\n", frame,
+                        (gameIsSelf ? cpuAcc : gameAcc) / 120.0, wallAcc / 120.0, 120000.0 / wallAcc, drawAcc / 120.0,
+                        glsc::driverNs() / 1e6 / 120.0, renderPart);
             { auto& pc = d3d9_gles::programBinaryCache();
               if (pc.ok) std::printf("[NFSU2 PERF] program binary cache: %u loaded, %u saved, %u rejected; failed links: %u skipped, %u remembered\n", pc.loaded, pc.saved, pc.rejected, pc.failuresSkipped, pc.failuresSaved); }
             // The detailed report (every thread's /proc stat, memory, I/O, waits) took ~25 ms of the render thread every 120
@@ -2192,7 +2205,7 @@ STDMETHODIMP IDirect3DDevice9GLES::Present(const RECT* pSourceRect, const RECT* 
                 std::printf("[NFSU2 SIM] 7fb700=%u 7fb714=%g 865558=%g 865148=%g 865198=%g 865140=%u 86514c=%u 8650d0=%u 8650d4=%u\n",
                             ri(0x7fb700), rf(0x7fb714), rf(0x865558), rf(0x865148), rf(0x865198), ri(0x865140), ri(0x86514c), ri(0x8650d0), ri(0x8650d4));
             }
-            cpuAcc = wallAcc = drawAcc = 0;
+            cpuAcc = gameAcc = wallAcc = drawAcc = 0;
             glsc::driverNs() = 0;
         }
         (void)glAcc;
@@ -2343,6 +2356,7 @@ STDMETHODIMP IDirect3DDevice9GLES::Present(const RECT* pSourceRect, const RECT* 
         SDL_GL_SwapWindow(m_sdlWindow);
 #endif
         const auto swapped = std::chrono::steady_clock::now();
+        fo2_frames::onShown(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(swapped.time_since_epoch()).count()));
         if (probeGpu) { gpuFinishProbe().swapMs += std::chrono::duration<double, std::milli>(swapped - t0).count(); ++gpuFinishProbe().frames; }
         nfsWaitAdd(3, std::chrono::duration_cast<std::chrono::nanoseconds>(swapped - t0).count());
     }
