@@ -6,6 +6,7 @@
 #include "d3d9_gles_shaders.h"
 
 #include <array>
+#include <climits>
 #include <unordered_set>
 
 namespace d3d9_gles {

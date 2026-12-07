@@ -85,6 +85,7 @@ RECOMP_TLS uint64_t g_mm[8];
 RECOMP_TLS uint32_t g_fs_base, g_gs_base, g_cur_func;
 RECOMP_TLS uint32_t nfs_icall_va;  // VA of the indirect call in flight (arm64_guest.h)
 #endif
+RECOMP_TLS uint32_t g_grp_entry;  // entry a merged group's wrapper asks its body for (arm64_guest.h)
 RECOMP_TLS V128 g_xmm[8];
 RECOMP_TLS uint32_t g_mxcsr = 0x1f80;
 ptrdiff_t g_mem_base;

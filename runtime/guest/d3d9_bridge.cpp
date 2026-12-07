@@ -4,6 +4,7 @@
 #include "vertex_formats.h"
 #include <d3d9.h>
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <type_traits>
 #include <unordered_map>

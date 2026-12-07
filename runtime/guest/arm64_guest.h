@@ -66,6 +66,12 @@ static inline void nfs_guest_cpuid(uint32_t leaf) {
 extern RECOMP_TLS uint32_t nfs_icall_va;
 #endif
 recomp_func_t recomp_lookup_cacheable(uint32_t va);
+// Merged groups (fo2recomp lift --merge-shared): catalogue functions that share code are lifted once, as
+// one body named after the group's lead; every other member is a wrapper that names its entry here and
+// calls the body, whose first statement reads (and clears) it and goes to that entry's label.
+extern RECOMP_TLS uint32_t g_grp_entry;
+#define RECOMP_GROUP_SEL() ({ const uint32_t _gv = g_grp_entry; g_grp_entry = 0; _gv; })
+#define RECOMP_GROUP_ENTRY(va, body) do { g_grp_entry = (va); body(); } while (0)
 #ifdef NFS_ICALL_TRACE
 #define NFS_ICALL_RECORD(va) do { g_icall_trace[g_icall_trace_idx & (ICALL_TRACE_SIZE-1)] = (va); \
     g_icall_from[g_icall_trace_idx & (ICALL_TRACE_SIZE-1)] = g_cur_func; g_icall_trace_idx++; } while (0)
@@ -255,6 +261,12 @@ static inline __attribute__((always_inline)) uint64_t nfs_dbits(double v) { uint
     do { \
         NFS_SET_CUR_FUNC(va); RECOMP_FLAGS_IN(); \
     } while(0)
+// A merged group's extra entry (fo2recomp lift --merge-shared) whose label the body reaches with D values of its own
+// on the x87 stack (lw analysis: entry_depths): entered from outside, those D values are the caller's top D, so the
+// body's frame starts D below the top: they are loaded into the local window and the caller entries re-read.
+#define NFS_LW_ENTRY_AT(D) do { if (l_lwon) { const int _top = l_g0; l_g0 = _top + (D); l_fp_sp = NFS_LWB - (D); \
+        for (int _k = 0; _k < (D); ++_k) { l_lw[NFS_LWB - (D) + _k] = l_stw[_top + _k]; l_lwi[NFS_LWB - (D) + _k] = l_sti[_top + _k]; } \
+        for (int _k = 0; _k < l_lwk; ++_k) { l_lw[NFS_LWB + _k] = l_lws[_k] = l_stw[l_g0 + _k]; l_lwi[NFS_LWB + _k] = l_lwis[_k] = l_sti[l_g0 + _k]; } } } while (0)
 // x87 part of REGS_OUT / REGS_IN
 #define NFS_LW_OUT() ({ if (l_lwon) { \
         const int _sp = l_g0 + (l_fp_sp - NFS_LWB); \
@@ -373,6 +385,7 @@ void nfs_lw_mismatch(uint32_t va, int expected, int actual);
 // Annotated call forms (ports/r36s/lw/annotate.py) in builds without the local x87 window
 #ifndef NFS_X87_LW
 #define RECOMP_CALL_LW(d, func) RECOMP_CALL(func)
+#define NFS_LW_ENTRY_AT(D) ((void)0)
 #define RECOMP_ICALL_LW(d, target_va) RECOMP_ICALL(target_va)
 #endif
 
