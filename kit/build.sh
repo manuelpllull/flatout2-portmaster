@@ -23,7 +23,7 @@ export R SDK GEN TGT CLANG OUT OPT
 # ---- guest: the lifted code (largest first, so the long ones do not end the run alone)
 GUEST="-fno-pie -DNFS_FIXED_GUEST_BASE=0x1000000000ULL -DRECOMP_TLS=__thread -DRECOMP_TLS_STRUCT
  -ftls-model=local-exec -fno-math-errno -fno-stack-protector -w -fwrapv -fno-strict-aliasing -fexceptions
- -ffp-contract=off -g0 -fvisibility=hidden -include $R/guest/arm64_guest.h
+ -ffp-contract=off -g0 -fvisibility=hidden -ffunction-sections -include $R/guest/arm64_guest.h
  -DRECOMP_STRICT_ICALL -DRECOMP_LOCAL_REGS -DRECOMP_X87_WINDOW -DRECOMP_MEM_QUAL= -DNFS_X87_LOCAL -DNFS_X87_LW
  -I$SDK/recomp32 -I$GEN"
 export GUEST
@@ -135,7 +135,14 @@ if [ ! "$OUT/guest/clif_rt.o" -nt "$R/guest/clif_rt.c" ]; then
     $CLANG $TGT -c "$R/guest/clif_rt.c" -o "$OUT/guest/clif_rt.o" $OPT $GUEST || { echo "  FAILED clif_rt.c"; exit 1; }
 fi
 CLIFOBJ=$(ls "$GEN"/*clif_t*.o "$GEN"/*clif2_t*.o 2>/dev/null || true)
-$CLANG $TGT -fuse-ld=lld -o "$OUT/fo2.aarch64.tmp" "$OUT"/host/*.o "$OUT"/guest/*.o $CLIFOBJ \
+# Code layout: the functions named in config/hot_order.txt (one symbol per line) are placed first and together, so the
+# code a race runs takes fewer TLB pages and cache lines (every function has its own section: -ffunction-sections, and
+# fo2recomp's Cranelift objects). FO2_HOT_ORDER=0 links without it.
+ORDER=""
+if [ "${FO2_HOT_ORDER:-1}" != 0 ] && [ -f "$K/src/config/hot_order.txt" ]; then
+    ORDER="-Wl,--symbol-ordering-file=$K/src/config/hot_order.txt -Wl,--no-warn-symbol-ordering"
+fi
+$CLANG $TGT -fuse-ld=lld -o "$OUT/fo2.aarch64.tmp" "$OUT"/host/*.o "$OUT"/guest/*.o $CLIFOBJ $ORDER \
     "$OUT/stubs/libSDL2-2.0.so.0" "$OUT/stubs/libGLESv2.so.2" "$OUT/stubs/libEGL.so.1" \
     -static-libgcc -Wl,-Bstatic -lstdc++ -Wl,-Bdynamic -lpthread -ldl -lrt -lm -rdynamic -no-pie -Wl,--allow-shlib-undefined
 mv -f "$OUT/fo2.aarch64.tmp" "$OUT/fo2.aarch64"

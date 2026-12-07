@@ -171,7 +171,9 @@ impl Backend {
             .finish(settings::Flags::new(flags))
             .unwrap();
         let mut ob = ObjectBuilder::new(isa, format!("{prefix}{tag}"), cranelift_module::default_libcall_names()).unwrap();
-        ob.per_function_section(false);
+        // One section per function (.text.<name>), as clang's -ffunction-sections: the link can then place the
+        // functions a race runs most next to each other (kit/build.sh, the link order file).
+        ob.per_function_section(true);
         let module = ObjectModule::new(ob);
         let mut sig_cpu = Signature::new(CallConv::SystemV);
         sig_cpu.params.push(AbiParam::new(I64));
