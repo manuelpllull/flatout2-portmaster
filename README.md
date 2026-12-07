@@ -2,7 +2,7 @@
 
 # FlatOut 2 for ARM64 handhelds
 
-FlatOut 2 (PC) statically recompiled to native ARM64 Linux, as a PortMaster-style port. You provide the game files, the port does the rest: nothing to compile.
+FlatOut 2 (PC) statically recompiled to native ARM64 Linux, as a PortMaster port. You provide the game files; at the first launch the port builds the game from them on your console (about 35 minutes on an R36S, once). The port itself contains nothing of the game.
 
 **Transparency:** this port was developed entirely with Claude, Anthropic's AI, which wrote the code. My own part was testing it on real consoles, analysing the results and proposing improvements.
 
@@ -43,7 +43,7 @@ Version 1.0.0 was limited to 30 FPS on the RG351P and the GKD Pixel II; versions
 | 1.0.0 | <a href="images/rg34xx-sp.png"><img src="images/rg34xx-sp.png" height="160" alt="RG34XX-SP, 1.0.0"></a> | <a href="images/rg351p.png"><img src="images/rg351p.png" height="160" alt="RG351P, 1.0.0"></a> | <a href="images/gkd-pixel2.png"><img src="images/gkd-pixel2.png" height="160" alt="GKD Pixel II, 1.0.0"></a> |
 | 1.1.0 / 2.0.0 | <a href="images/rg34xx-sp-v1.1.0.png"><img src="images/rg34xx-sp-v1.1.0.png" height="160" alt="RG34XX-SP, 1.1.0"></a> | <a href="images/rg351p-v1.1.0.png"><img src="images/rg351p-v1.1.0.png" height="160" alt="RG351P, 1.1.0"></a> | <a href="images/gkd-pixel2-v1.1.0.png"><img src="images/gkd-pixel2-v1.1.0.png" height="160" alt="GKD Pixel II, 1.1.0"></a> |
 
-**R36S (dArkOSen):** reported working by a user with the community fix of [Coreilabs](https://github.com/coreilabs/flatout2-fix-r36s-darkosEN), now built into the launcher (KMSDRM video, ALSA sound, 640x480, the text console released while the game runs). Not tested by me.
+**R36S (dArkOS RE):** tested. The first launch builds the game in about 34 minutes; a race then runs at 36 to 42 FPS on average (two test races, car not steered). [Screenshot](images/r36s.png). It uses the community fix of [Coreilabs](https://github.com/coreilabs/flatout2-fix-r36s-darkosEN), built into the launcher (KMSDRM video, ALSA sound, 640x480, the text console released while the game runs).
 
 Other consoles are not tested. The launcher tries to adapt to the screen and video driver of an unknown console, but it may need work: please open an issue with your console, your OS and `ports/flatout2/log.txt`.
 
@@ -51,9 +51,7 @@ Other consoles are not tested. The launcher tries to adapt to the screen and vid
 
 You must own the game. This port does not contain any of its data.
 
-The port was made and tested with the **Zoom Platform** version of the game (v2.1.0.9; the Steam version was updated to match it in 2024), whose `FlatOut2.exe` has this MD5: `1f8cae2b47276ca134750ba438aa35ca`.
-
-**Other versions** (GOG, Steam, retail with patch 1.2) are accepted when their `FlatOut2.exe` is the same 1.2 build: the port compares it with the tested one, and shows a notice in the game for its first seconds. If you meet a bug with such a version, please [open an issue](https://github.com/badcats72/flatout2-portmaster/issues) with `ports/flatout2/log.txt`. An executable from another build, or packed / encrypted by a DRM (the retail CDs' SecuROM or StarForce), is refused with a message.
+The game must be **version 1.2** (v2.1.0.9): the GOG and Zoom Platform releases are, with the same code. The port is built from your own `FlatOut2.exe`, so other builds of the game are refused at the first launch (they would not run), and so are executables packed or encrypted by a DRM (the retail CDs' SecuROM or StarForce): the port does not remove protections.
 
 ### d3dx9_30.dll
 
@@ -66,19 +64,15 @@ If the DLL is missing, the launcher says so when it starts.
 
 ## Install
 
-1. Copy the launcher `FlatOut 2.sh` and the `flatout2` folder from the release zip into your `ports` folder.
+1. Install the port with PortMaster, or copy the launcher `FlatOut 2.sh` and the `flatout2` folder from the release zip into your `ports` folder.
 2. Copy everything from your game's folder into `ports/flatout2/gamedata/`. About 3 GB are needed. A folder copied inside `gamedata/` (the game's folder itself, or a GOG installer's `app` folder) is found too: its content is moved up at the first launch.
-3. Start `FlatOut 2` from the Ports menu.
+3. Start `FlatOut 2` from the Ports menu. The first launch builds the game from your `FlatOut2.exe` and `d3dx9_30.dll`, on PortMaster's patcher screen: about 35 minutes on an R36S, once. It needs 400 MB free on the card (freed again at the end, apart from the 39 MB program) and 30% battery or the charger. If the build is cut short (power, battery), the next launch carries on where it stopped. Its log is `ports/flatout2/build.log`.
 
 The first race after an install or an update can stutter for a moment: the port is filling its shader cache. It does not come back afterwards.
 
-### Updating from 1.1.0
+### Updating
 
-Replace `ports/flatout2/fo2.aarch64` and `FlatOut 2.sh` with the new ones, and copy the new `ports/flatout2/pad` folder. Your game files and your saves stay as they are. The launcher switches the game to its gamepad controls by itself.
-
-### Updating from 1.0.0
-
-Do the same, then delete the two old launchers (`FlatOut 2 [RK3326 - 30 FPS].sh` and `FlatOut 2 [H700 - FPS Unlock].sh`).
+Install the new release over the old one: your game files and your saves stay as they are. The first launch after an update builds the game again, since the kit that builds it changed. From 1.x, also delete the old launchers if you have them (`FlatOut 2 [RK3326 - 30 FPS].sh`, `FlatOut 2 [H700 - FPS Unlock].sh`).
 
 ## Controls
 
@@ -169,12 +163,13 @@ Optional file `ports/flatout2/fo2.env`, one `VARIABLE=value` per line:
 | `FO2_WIFI_AWAKE=0` | Leave the Wi-Fi's power saving on during LAN games |
 | `FO2_NET_TRACE=1` | Logs every online connection (sent and received data) in `log.txt`, for diagnosing a network problem |
 | `FO2_UPDATE_CHECK=0` | No check for a newer release at launch |
-| `FO2_ANY_EXE=1` | Try a `FlatOut2.exe` that the port refuses (for testing only: it will most likely crash) |
+| `FO2_ANY_EXE=1` | Build from a `FlatOut2.exe` of another version than 1.2 (for testing only: it will most likely crash). Protected executables stay refused |
+| `FO2_THREADS=1` | The build's translation step on one core (less memory; it uses one by itself below 560 MB free) |
 | `NFSU2_PARALLEL_THREADS=` | Empty: the sound engine's threads take turns with the game again, as in 1.0.0. Only for diagnosing a sound problem |
 
 ## Source code
 
-The code of the port is in this repository, under the MIT license (see `LICENSE`). To change it and rebuild it, see [BUILD.md](BUILD.md). The repository itself holds no game files or generated code; the binary in the Release is built from the game's executable.
+The code of the port is in this repository, under the MIT license (see `LICENSE`). To change it and rebuild it, see [BUILD.md](BUILD.md). Neither the repository nor the release holds game files, code generated from the game or a program built from it: your console builds `fo2.aarch64` at the first launch, with the kit described in [kit/README.md](kit/README.md).
 
 ## Credits
 

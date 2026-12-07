@@ -6,6 +6,7 @@ This project builds on the work of others. FlatOut 2 itself belongs to its right
 - **MojoShader** (`third_party/mojoshader`, zlib license, see its `LICENSE.txt`), distributed unmodified.
 - **stb** (`third_party/stb`), public domain or MIT.
 - **SDL2, EGL, OpenGL ES and other headers** in `runtime/sdk`, under their own licenses.
+- **The on-device build kit** (`fo2kit.squashfs`, made by `kit/build_devkit.sh`): clang and lld 18 (apt.llvm.org), glibc, libgcc and libstdc++ from Debian bullseye, Cranelift and the other Rust crates compiled into `fo2recomp`, and Capstone. Their license texts are in the port's `flatout2/licenses/` and in the kit's own `licenses/`.
 - **pcrecomp** (https://github.com/sp00nznet/pcrecomp) is used to build the port. Its license:
 
 ```

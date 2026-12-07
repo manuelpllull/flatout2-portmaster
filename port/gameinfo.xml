@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<gameList>
+  <game>
+    <path>./FlatOut 2.sh</path>
+    <name>FlatOut 2</name>
+    <desc>Demolition derby racing. The game's own code, recompiled for ARM64 on your console from your own game files at the first launch.</desc>
+    <releasedate>20060630T000000</releasedate>
+    <developer>Bugbear Entertainment</developer>
+    <publisher>Empire Interactive</publisher>
+    <genre>Racing</genre>
+    <image>./flatout2/screenshot.png</image>
+  </game>
+</gameList>

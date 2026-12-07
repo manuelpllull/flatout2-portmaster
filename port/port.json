@@ -1,0 +1,32 @@
+{
+  "version": 4,
+  "name": "flatout2.zip",
+  "items": [
+    "FlatOut 2.sh",
+    "flatout2/"
+  ],
+  "items_opt": null,
+  "attr": {
+    "title": "FlatOut 2",
+    "porter": [
+      "manuelpllull",
+      "badcats72"
+    ],
+    "desc": "Demolition derby racing. The game's own code, recompiled for ARM64 on your console at the first launch.",
+    "desc_md": null,
+    "inst": "Copy your FlatOut 2 (PC version 1.2, e.g. GOG or Zoom Platform) into ports/flatout2/gamedata, with d3dx9_30.dll. The first launch builds the game from these files: about 35 minutes on an R36S, once, with 400 MB free on the card.",
+    "inst_md": null,
+    "genres": [
+      "racing"
+    ],
+    "image": null,
+    "rtr": false,
+    "exp": true,
+    "runtime": [],
+    "min_glibc": "",
+    "reqs": [],
+    "arch": [
+      "aarch64"
+    ]
+  }
+}

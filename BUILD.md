@@ -4,6 +4,20 @@ Most players do not need this: the [Release](https://github.com/badcats72/flatou
 
 This repository holds no game files and no generated code. The build turns **your own** `FlatOut2.exe` and `d3dx9_30.dll` into C, then compiles it. The scripts are for Windows PowerShell, and they have only been run on one machine, so expect to adjust things.
 
+## The PortMaster package
+
+Since the on-device build, the release holds no `fo2.aarch64`: the player's console builds it at the first launch
+with a kit (`fo2recomp`, clang, the runtime's sources). In WSL or Linux on x86-64:
+
+1. `bash kit/build_devkit.sh <debs> <kit>`: the kit (see [kit/README.md](kit/README.md) for the packages it takes).
+2. `bash kit/make_port.sh <kit> <out>`: `<out>/flatout2/` in PortMaster-New's layout (`port/` holds the launcher,
+   `port.json`, `gameinfo.xml`, the PortMaster README and `tools/`), with the kit as `fo2kit.squashfs` in 50 MB
+   `.part` chunks and every license in `flatout2/licenses/`. `--whole` keeps the kit in one file for a test zip.
+
+The steps below build `fo2.aarch64` on a Windows PC instead, to try a change quickly on a console (copy it next to the
+installed port and move its `fo2kit.squashfs` away: with the kit there, the launcher builds its own and replaces
+it when `fo2.built` does not name the current files).
+
 ## You need
 
 - The GOG / Zoom Platform `FlatOut2.exe` (MD5 `1f8cae2b47276ca134750ba438aa35ca`) and its `d3dx9_30.dll`
@@ -59,7 +73,7 @@ After changing only the runtime (`runtime/`), running `build_host.ps1` again is 
 
 ## Optional: profile-guided optimisation
 
-The binary in the Release is built this way; it makes the game's own code about 6 to 9% faster. Zig compiles with `-fprofile-generate` and `-fprofile-use`, but ships neither the profile runtime nor `llvm-profdata`: take both from the LLVM release matching `zig cc --version` (`llvm-profdata.exe` from the Windows installer, `compiler-rt/lib/profile` and `compiler-rt/include/profile` from the sources).
+Releases up to 2.2.1 were built this way; it makes the game's own code about 6 to 9% faster. The on-device build does not use it. Zig compiles with `-fprofile-generate` and `-fprofile-use`, but ships neither the profile runtime nor `llvm-profdata`: take both from the LLVM release matching `zig cc --version` (`llvm-profdata.exe` from the Windows installer, `compiler-rt/lib/profile` and `compiler-rt/include/profile` from the sources).
 
 1. Compile the profile runtime (every `InstrProfiling*.c` except the Darwin, AIX, Fuchsia, Windows and Other platform files, plus `InstrProfilingRuntime.cpp`) for `aarch64-linux-gnu.2.28` with `-DCOMPILER_RT_HAS_ATOMICS=1 -DCOMPILER_RT_HAS_FCNTL_LCK=1 -DCOMPILER_RT_HAS_UNAME=1`.
 2. Build an instrumented game, with those objects copied into its object folder:
