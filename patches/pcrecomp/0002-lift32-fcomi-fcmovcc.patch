@@ -1,0 +1,69 @@
+diff --git a/runtime/recomp32/recomp_types.h b/runtime/recomp32/recomp_types.h
+index 5286bd3..560b13b 100644
+--- a/runtime/recomp32/recomp_types.h
++++ b/runtime/recomp32/recomp_types.h
+@@ -502,6 +502,10 @@ decide:
+ /* x87 compare outcome: -1 less, 0 equal, 1 greater, 2 unordered (a NaN). */
+ #define FPU_CMP(x, y) ((x) < (y) ? -1 : (x) > (y) ? 1 : (x) == (y) ? 0 : 2)
+ 
++/* fcomi and friends (and comiss/ucomiss/comisd/ucomisd): the EFLAGS word they
++ * write, ZF PF CF, with OF SF AF clear. Unordered sets all three. */
++#define SSE_COMI(a, b) ((a) < (b) ? 0x01u : (a) > (b) ? 0x00u : (a) == (b) ? 0x40u : 0x45u)
++
+ static inline int recomp_cond_cf(uint32_t kind, uint32_t a, uint32_t b, int cc,
+                                  uint32_t cf) {
+     if ((FK_KIND(kind) == FK_INC || FK_KIND(kind) == FK_DEC) &&
+diff --git a/tools/lift/lift32.py b/tools/lift/lift32.py
+index 1cd9bf5..c5d7a44 100644
+--- a/tools/lift/lift32.py
++++ b/tools/lift/lift32.py
+@@ -136,6 +136,9 @@ SETCC_MAP = {f'set{k[1:]}': v for k, v in COND_MAP.items()}
+ 
+ # CMOVcc follows same pattern
+ CMOVCC_MAP = {f'cmov{k[1:]}': v for k, v in COND_MAP.items()}
++# The x87 conditional moves and the jcc whose condition each one takes.
++FCMOV_JCC = {'fcmovb': 'jb', 'fcmovnb': 'jae', 'fcmove': 'je', 'fcmovne': 'jne',
++             'fcmovbe': 'jbe', 'fcmovnbe': 'ja', 'fcmovu': 'jp', 'fcmovnu': 'jnp'}
+ 
+ 
+ _SEG_REGS = (X86_REG_CS, X86_REG_DS, X86_REG_ES, X86_REG_FS, X86_REG_GS, X86_REG_SS)
+@@ -1685,16 +1688,34 @@ class Lifter:
+         # compare never ran (so _fpu_cmp kept its last value) and its two pops
+         # never happened, leaking two x87 slots per call. The Movies has 3,244
+         # of them; its audio code read every position/length ratio as 1.0.
+-        elif m in ('fcomip', 'fucomip', 'fcompp', 'fucompp'):
++        elif m in ('fcompp', 'fucompp'):
+             lines.append(f"_fpu_cmp = FPU_CMP(_st[0], _st[1]); {comment}")
+-            if m in ('fcompp', 'fucompp'):
+-                lines.append(f"fp_pop(); fp_pop();")
+-            else:
+-                lines.append(f"fp_pop();")
++            lines.append(f"fp_pop(); fp_pop();")
+             lines.append("_flag_a = (uint32_t)_fpu_cmp; _flag_b = 0;")
+             self._flag_state = ('fcom', '_fpu_cmp')
+             self._flag_seq += 1
+ 
++        # fcomi and friends compare st(0) with st(i) straight into EFLAGS (ZF PF
++        # CF, as comiss does); the x87 condition codes are left alone. Capstone
++        # spells the popping forms fcompi/fucompi, so the fcomip/fucomip names
++        # this used to match never came up. FlatOut 2's collision code (a
++        # triangle's min/max) is `fcomi st(i); fcmovcc st(0), st(i)`: the source
++        # is the actual operand, not always ST(1) as the old branch had it.
++        elif m in ('fcomi', 'fucomi', 'fcompi', 'fucompi', 'fcomip', 'fucomip'):
++            lines.append(f"_flag_a = SSE_COMI(_st[0], {self._fmt_fpu_src(ops)}); _flag_b = 0; "
++                         f"_cf = _flag_a & 1u; {comment}")
++            if m in ('fcompi', 'fucompi', 'fcomip', 'fucomip'):
++                lines.append("fp_pop();")
++            self._flag_state = ('eflags', '_flag_a, _flag_b')
++            self._flag_seq += 1
++
++        # fcmovcc st(0), st(i): copy st(i) to st(0) on an EFLAGS condition,
++        # nothing pushed or popped. It reads the flags as the matching jcc
++        # does, almost always straight after fcomi/fucomi.
++        elif m in FCMOV_JCC:
++            i = ops[-1].reg - X86_REG_ST0 if ops else 1
++            lines.append(f"if ({self._make_condition(FCMOV_JCC[m])}) _st[0] = _st[{i}]; {comment}")
++
+         elif m in ('fcom', 'fcomp', 'fucom', 'fucomp'):
+             if ops:
+                 src = self._fmt_fpu_src(ops)
