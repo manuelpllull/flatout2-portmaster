@@ -2111,7 +2111,7 @@ STDMETHODIMP IDirect3DDevice9GLES::Present(const RECT* pSourceRect, const RECT* 
     if (!g_paceOnGameThread) nfsEmulatePace();
     {
         // CPU time of the game thread and of this (presenting) thread vs wall time, averaged over 120 frames. With the
-        // D3D9 render thread (the default) Present runs on it, so until 2.3 the "game-thread CPU" of this line was the
+        // D3D9 render thread (the default) Present runs on it, so through 2.3.0 the "game-thread CPU" of this line was the
         // render thread's; the game thread's own is read through its CPU clock (Linux: clock id from the thread id).
         static double cpuAcc = 0, gameAcc = 0, wallAcc = 0, glAcc = 0, drawAcc = 0;
         drawAcc += frameDraws;

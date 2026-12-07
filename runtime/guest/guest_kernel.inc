@@ -263,7 +263,7 @@ uint64_t realCounter() {return static_cast<uint64_t>(std::chrono::duration_cast<
 // after each frame is shown, then holds until the next one is: a frame never brings more game time than that (40 ms =
 // 4 physics steps), and the game runs briefly in slow motion instead of sinking. The clock is continuous and never
 // goes back; it holds at most until 1 s after the last frame shown, then follows real time again, and it is not held
-// outside races (loading screens, menus, the pause menu). Until 2.3 the time was taken off after the frame, as a jump
+// outside races (loading screens, menus, the pause menu). Through 2.3.0 the time was taken off after the frame, as a jump
 // back that froze the clock (the game stalled waiting for it), on a path that parallel guest threads never took.
 struct GameClock {std::mutex m;uint64_t baseReal=0,baseVirt=0;bool hold=false;};
 GameClock gameClock;
