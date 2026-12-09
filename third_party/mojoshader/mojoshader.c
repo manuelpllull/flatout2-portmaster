@@ -2338,8 +2338,8 @@ static void parse_constant_table(Context *ctx, const uint32 *tokens,
     const uint32 version = SWAP32(tokens[4]);
     const uint32 constants = SWAP32(tokens[5]);
     const uint32 constantinfo = SWAP32(tokens[6]);
-    // Local change for the Alien Shooter 2 port (not from upstream): the D3DX9 compiler linked into that
-    // game writes the older 20-byte header, without the Flags and Target fields.
+    // Local change (not from upstream): the D3DX9 compiler linked into some
+    // games writes the older 20-byte header, without the Flags and Target fields.
     const int old_header = (size == 20);
     const uint32 target = old_header ? 0 : SWAP32(tokens[8]);
 

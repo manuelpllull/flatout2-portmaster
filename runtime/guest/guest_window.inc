@@ -120,8 +120,7 @@ void enqueueGuestText(const std::vector<uint32_t>& characters){
 }
 // Touch as mouse: Android writes the pointer as a fraction of the game view; it is
 // turned into client coordinates of the active window under the machine lock.
-// Alien Shooter 2 is played with a mouse: the right stick moves this pointer (runtime/host/as2_controls.h),
-// starting in the middle of the window. (NFSU2 parked it off-screen: it had no pointer on the handhelds.)
+// The guest's mouse pointer, starting in the middle of the window. (NFSU2 parked it off-screen: it had no pointer on the handhelds.)
 std::atomic<float> guestPointerX{0.5f},guestPointerY{0.5f};
 constexpr uint32_t pointerPending=0xffffffffu;  // lParam placeholder of queued mouse messages
 uint32_t captureWindow{};
@@ -132,8 +131,8 @@ std::pair<int32_t,int32_t> pointerInWindow(){
     int32_t width=std::max(window->second.width,1),height=std::max(window->second.height,1);
     return {std::min(int32_t(guestPointerX.load()*float(width)),width-1),std::min(int32_t(guestPointerY.load()*float(height)),height-1)};
 }
-// Windows sends WM_NCHITTEST (lParam in screen coordinates) ahead of every mouse message; Alien Shooter 2
-// takes the pointer position from it (0x41c320) and ignores the position in WM_MOUSEMOVE.
+// Windows sends WM_NCHITTEST (lParam in screen coordinates) ahead of every mouse message; some games
+// take the pointer position from it and ignores the position in WM_MOUSEMOVE.
 void enqueueHitTest(){windowMessages.push_back({0,0x84u,0,pointerPending,messageTime()});}
 void enqueueGuestPointer(int phase){  // left button: 0 down, 1 move, 2 up
     if(phase==0)pointerButtons|=1u;

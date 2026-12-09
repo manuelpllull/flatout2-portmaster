@@ -462,8 +462,8 @@ private:
                 }
                 MOJOSHADER_freeParseData(data);
             }
-            // AS2_SHADER_DUMP=1: each rejected shader's bytecode goes to shaderdump/<hash>.bin for study
-            static const bool dump = std::getenv("AS2_SHADER_DUMP") != nullptr;
+            // FO2_SHADER_DUMP=1: each rejected shader's bytecode goes to shaderdump/<hash>.bin for study
+            static const bool dump = std::getenv("FO2_SHADER_DUMP") != nullptr;
             if (dump) {
                 const std::string bytes(reinterpret_cast<const char*>(m_bytecode.data()), m_bytecode.size());
                 char name[64];
@@ -588,7 +588,7 @@ private:
             }
             size_t lastBrace = src.rfind('}');
             if (lastBrace != std::string::npos) src.insert(lastBrace, fogGLSL(fogMode) + ((key & kAlphaTestBit) ? alphaTestGLSL() : ""));
-            // oDepth (Alien Shooter 2's pseudo-3D ground): GLSL ES 1.00 needs GL_EXT_frag_depth for it;
+            // oDepth (shaders that write depth): GLSL ES 1.00 needs GL_EXT_frag_depth for it;
             // without the extension the depth write is dropped (the shader still draws its colour).
             if (src.find("gl_FragDepth") != std::string::npos) {
                 static const bool fragDepth = [] {
@@ -601,8 +601,8 @@ private:
                     at = at == std::string::npos ? 0 : src.find('\n', at) + 1;
                     src.insert(at, "#extension GL_EXT_frag_depth : enable\n");
                 } else {   // a plain global takes the writes
-                    for (size_t q = 0; (q = src.find("gl_FragDepth", q)) != std::string::npos; q += 13) src.replace(q, 12, "as2_fragDepth");
-                    src.insert(src.find("void main()"), "float as2_fragDepth;\n");
+                    for (size_t q = 0; (q = src.find("gl_FragDepth", q)) != std::string::npos; q += 13) src.replace(q, 12, "port_fragDepth");
+                    src.insert(src.find("void main()"), "float port_fragDepth;\n");
                 }
             }
         }
@@ -749,7 +749,7 @@ inline std::string ffpOp(DWORD op, const FFPStage& st, bool alpha) {
     }
 }
 
-// Inputs of a fixed-function pixel shader linked after a game vertex shader (Alien Shooter 2 draws its
+// Inputs of a fixed-function pixel shader linked after a game vertex shader (a game can draw its
 // sprites with its own vs_1_1 and the texture stages): MojoShader names that shader's outputs io_<usage>_<index>
 // (COLOR 10, TEXCOORD 5), not the FFP vertex shader's v_diffuse / v_tcN. An output the game's shader does not
 // write reads as D3D9's default (white diffuse, black specular, zero coordinates). Bit i: varying i exists.

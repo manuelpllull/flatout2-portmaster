@@ -2,7 +2,7 @@
 // FlatOut2.exe links its own CRT statically; D3DX uses the system msvcrt, so these run natively.
 // All are cdecl: ret(value, 0) leaves the arguments to the caller. Results of double functions go on the
 // x87 stack (ST0), and the _CI* intrinsics take their operands from it, as on Windows.
-// Included by guest_runtime.cpp after as2_imports.inc.
+// Included by guest_runtime.cpp after win32_extra_imports.inc.
 
 namespace fo2 {
 
@@ -75,10 +75,10 @@ void stricmpCall(){
     ret(uint32_t(a<b?-1:a>b?1:0),0);
 }
 void strdupCall(){ret(arg(0)?guestDup(guestString(arg(0))):0,0);}
-void wcslenCall(){uint32_t n=0;while(as2::read16(arg(0)+n*2))++n;ret(n,0);}
+void wcslenCall(){uint32_t n=0;while(win32x::read16(arg(0)+n*2))++n;ret(n,0);}
 void wcstombsCall(){  // (dst, src, n): ASCII only, as everything D3DX converts
     const uint32_t d=arg(0),s=arg(1),n=arg(2);uint32_t i=0;
-    for(;;++i){uint16_t c=as2::read16(s+i*2);if(d){if(i>=n)break;*static_cast<char*>(ptr(d+i,1))=char(c<128?c:'?');}if(!c)break;}
+    for(;;++i){uint16_t c=win32x::read16(s+i*2);if(d){if(i>=n)break;*static_cast<char*>(ptr(d+i,1))=char(c<128?c:'?');}if(!c)break;}
     ret(i,0);
 }
 void atoiCall(){ret(uint32_t(std::atoi(guestString(arg(0)).c_str())),0);}
@@ -137,7 +137,7 @@ std::string formatGuest(const std::string& format,uint32_t args){
             n=std::snprintf(buffer,sizeof buffer,(spec+c).c_str(),v);break;}
         case 's':case 'S':{
             uint32_t p=read32(args);args+=4;std::string s;
-            if(!p)s="(null)";else if(c=='S'||longArg){for(uint32_t k=0;;++k){uint16_t w=as2::read16(p+k*2);if(!w)break;s+=char(w<128?w:'?');}}
+            if(!p)s="(null)";else if(c=='S'||longArg){for(uint32_t k=0;;++k){uint16_t w=win32x::read16(p+k*2);if(!w)break;s+=char(w<128?w:'?');}}
             else s=guestString(p);
             std::string piece(4096,'\0');n=std::snprintf(piece.data(),piece.size(),(spec+'s').c_str(),s.c_str());
             if(n>0)out.append(piece.data(),std::min<size_t>(size_t(n),piece.size()-1));
@@ -188,7 +188,7 @@ void sscanfCall(){  // (input, format, pointers...): each conversion scanned on 
             host.erase(std::remove_if(host.begin(),host.end(),[](char c){return c=='h'||c=='l'||c=='L';}),host.end());
             host.insert(host.size()-1,"ll");host+="%n";
             if(std::sscanf(text,host.c_str(),&v,&used)<1||used<0)break;
-            if(!suppress){uint32_t p=read32(pointers);pointers+=4;if(size=='h')as2::write16(p,uint16_t(v));else write32(p,uint32_t(v));++assigned;}
+            if(!suppress){uint32_t p=read32(pointers);pointers+=4;if(size=='h')win32x::write16(p,uint16_t(v));else write32(p,uint32_t(v));++assigned;}
         }else if(kind=='e'||kind=='f'||kind=='g'||kind=='E'||kind=='G'){
             double v=0;std::string host=spec;host.erase(std::remove(host.begin(),host.end(),'*'),host.end());
             host.erase(std::remove_if(host.begin(),host.end(),[](char c){return c=='h'||c=='l'||c=='L';}),host.end());

@@ -1,4 +1,4 @@
-// FlatOut 2: the Win32 imports of FlatOut2.exe that neither the NFSU2 runtime nor as2_imports.inc has.
+// FlatOut 2: the Win32 imports of FlatOut2.exe that neither the NFSU2 runtime nor win32_extra_imports.inc has.
 // Mostly answers that steer the game away from what the handheld does not have (WinMM wave devices, CD
 // audio, network adapters, ACM codecs) or bookkeeping (keyboard hooks, time). Included after fo2_msvcrt.inc;
 // handlers are stdcall: ret(value, argument count).
@@ -40,14 +40,14 @@ void openFile(){  // (name, OFSTRUCT*, style): only OF_EXIST (0x4000) probes are
     if(arg(2)&0x4000){ret(std::filesystem::exists(path,error)?1:uint32_t(-1),3);return;}
     logOnce("OpenFile (not OF_EXIST)");lastError=2;ret(uint32_t(-1),3);
 }
-void windowsDirectory(const char* dir){ret(as2::putString(arg(0),arg(1),dir)-1,2);}
+void windowsDirectory(const char* dir){ret(win32x::putString(arg(0),arg(1),dir)-1,2);}
 void getSystemDirectoryA(){windowsDirectory("C:\\WINDOWS\\system32");}
 void getWindowsDirectoryA(){windowsDirectory("C:\\WINDOWS");}
-void getTempPathA(){ret(as2::putString(arg(1),arg(0),"C:\\nfsu2\\Savegame\\")-1,2);}
+void getTempPathA(){ret(win32x::putString(arg(1),arg(0),"C:\\nfsu2\\Savegame\\")-1,2);}
 void deviceIoControl(){lastError=1;ret(0,8);}
 void isBadCodePtr(){ret(0,1);}
 void terminateThread(){logOnce("TerminateThread");ret(1,2);}
-void expandEnvironmentStringsA(){ret(as2::putString(arg(1),arg(2),guestString(arg(0))),3);}
+void expandEnvironmentStringsA(){ret(win32x::putString(arg(1),arg(2),guestString(arg(0))),3);}
 void isDBCSLeadByte(){ret(0,1);}
 void disableThreadLibraryCalls(){ret(1,1);}
 void formatMessageA(){lastError=317;ret(0,7);}
@@ -63,7 +63,7 @@ void toUnicode(){  // (vk, scan, state[256], out, size, flags): printable ASCII 
     const uint32_t vk=arg(0);
     if(arg(4)&&((vk>=0x30&&vk<=0x39)||(vk>=0x41&&vk<=0x5a)||vk==0x20)){
         const bool shift=(*static_cast<uint8_t*>(ptr(arg(2)+0x10,1))&0x80)!=0;
-        as2::write16(arg(3),uint16_t(vk>=0x41&&vk<=0x5a&&!shift?vk+32:vk));ret(1,6);return;
+        win32x::write16(arg(3),uint16_t(vk>=0x41&&vk<=0x5a&&!shift?vk+32:vk));ret(1,6);return;
     }
     ret(0,6);
 }
@@ -81,7 +81,7 @@ void setWindowsHookExA(){
 void unhookWindowsHookEx(){if(arg(0)&&arg(0)==keyboardHookHandle){keyboardHookProc=0;keyboardHookHandle=0;}ret(1,1);}
 void callNextHookEx(){ret(0,4);}
 void getKeyboardLayout(){ret(0x04090409u,1);}
-void getClassNameA(){ret(as2::putString(arg(1),arg(2),"FlatOut2")-1,3);}
+void getClassNameA(){ret(win32x::putString(arg(1),arg(2),"FlatOut2")-1,3);}
 void unregisterClassA(){ret(1,2);}
 void getTitleBarInfo(){lastError=1;ret(0,2);}
 void sendDlgItemMessageW(){ret(0,5);}
@@ -94,10 +94,10 @@ void regCreateKeyExA(){  // the game's settings key: opened like RegOpenKeyEx, r
 void regEnumKeyA(){ret(259,4);}   // ERROR_NO_MORE_ITEMS
 void coInitializeEx(){ret(0,2);}
 void clsidFromString(){  // "{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}" (UTF-16)
-    std::string s;for(uint32_t i=0;i<38;++i)s+=char(as2::read16(arg(0)+i*2)&0x7f);
+    std::string s;for(uint32_t i=0;i<38;++i)s+=char(win32x::read16(arg(0)+i*2)&0x7f);
     unsigned d1,d2,d3,b[8];
     if(std::sscanf(s.c_str(),"{%8x-%4x-%4x-%2x%2x-%2x%2x%2x%2x%2x%2x}",&d1,&d2,&d3,&b[0],&b[1],&b[2],&b[3],&b[4],&b[5],&b[6],&b[7])!=11){ret(0x800401f3u,2);return;}
-    write32(arg(1),d1);as2::write16(arg(1)+4,uint16_t(d2));as2::write16(arg(1)+6,uint16_t(d3));
+    write32(arg(1),d1);win32x::write16(arg(1)+4,uint16_t(d2));win32x::write16(arg(1)+6,uint16_t(d3));
     for(int i=0;i<8;++i)*static_cast<uint8_t*>(ptr(arg(1)+8+i,1))=uint8_t(b[i]);
     ret(0,2);
 }

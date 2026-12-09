@@ -21,7 +21,7 @@ public:
 #endif
 private:
     // Free ranges by address (coalescing) and by size (best fit in O(log n): a first-fit walk over the
-    // address map took a third of Alien Shooter 2's game thread once its heap was fragmented).
+    // address map took a third of a game thread once its heap was fragmented).
     std::map<uint32_t,uint32_t> free_;
     std::set<std::pair<uint32_t,uint32_t>> bySize_;   // (size, address)
     std::map<uint32_t,Heap> heaps_;

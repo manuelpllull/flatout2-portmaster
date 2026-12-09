@@ -637,7 +637,7 @@ void perfThreadsReport(uint32_t frames, double wallMsPerFrame, double drawMsPerF
 }
 
 // Optional per-frame draw trace: NFSU2_TRACE_FRAME=<present index>
-// or on demand: creating /tmp/as2_trace traces the next frame (checked every 30 presents, file removed).
+// or on demand: creating /tmp/fo2_trace traces the next frame (checked every 30 presents, file removed).
 std::atomic<int> g_traceFrameOverride{-1};
 int traceFrame() {
     static int s = [] { const char* e = std::getenv("NFSU2_TRACE_FRAME"); return e ? std::atoi(e) : -1; }();
@@ -900,11 +900,11 @@ STDMETHODIMP IDirect3D9GLES::CreateDevice(UINT Adapter, D3DDEVTYPE DeviceType, H
 #undef glVertexAttrib4f
 #pragma push_macro("glPixelStorei")
 #undef glPixelStorei
-// Downscaling (Alien Shooter 2: 800x600 onto 640x480 of the 720x480 panel, 0.8x): a plain bilinear tap
+// Downscaling (a game picture larger than the panel area, e.g. 800x600 onto 640x480): a plain bilinear tap
 // skips source pixels and thins out small text. Four bilinear taps a quarter of a screen pixel apart
 // average the source area each screen pixel covers, then an unsharp mask (the centre tap against that
-// average, AS2_SHARPEN, default 0.6, 0 = off) brings the text's edges back, and a 1-pixel bright stroke the
-// average would halve (the game's bitmap fonts) keeps its brightest tap (AS2_TEXT_BOOST).
+// average, FO2_SHARPEN, default 0.6, 0 = off) brings the text's edges back, and a 1-pixel bright stroke the
+// average would halve (the game's bitmap fonts) keeps its brightest tap (FO2_TEXT_BOOST).
 std::atomic<bool> g_screenshotRequest{false};   // L1 + R2 (main.cpp): the next frame shown is saved
 
 static void scaleBlit(GLuint tex, float bw, float bh, int screenW, int screenH, GLuint& prog, GLint& texLoc, uint32_t frame) {
@@ -972,14 +972,14 @@ static void scaleBlit(GLuint tex, float bw, float bh, int screenW, int screenH, 
     glUniform1i(texLoc, 0);
     {
         // a quarter of a screen pixel, in texture coordinates; sharpening only when the image shrinks
-        static const float sharpen = [] { const char* e = std::getenv("AS2_SHARPEN"); return e ? std::strtof(e, nullptr) : 0.6f; }();
+        static const float sharpen = [] { const char* e = std::getenv("FO2_SHARPEN"); return e ? std::strtof(e, nullptr) : 0.6f; }();
         const float shownW = 2.0f * ex * 0.5f * lw, shownH = 2.0f * ey * 0.5f * lh;   // on-screen size of the image
         const float sx = bw / shownW, sy = bh / shownH;                              // source pixels per screen pixel
         const bool shrinks = sx > 1.01f || sy > 1.01f;
         glUniform2f(stepLoc, shrinks ? 0.25f * sx / bw : 0.0f, shrinks ? 0.25f * sy / bh : 0.0f);
         glUniform1f(sharpLoc, shrinks ? 1.0f + sharpen : 1.0f);
-        // AS2_TEXT_BOOST (0..1, default 0.8): how far thin bright strokes keep their brightest tap
-        static const float boost = [] { const char* e = std::getenv("AS2_TEXT_BOOST"); return e ? std::strtof(e, nullptr) : 0.8f; }();
+        // FO2_TEXT_BOOST (0..1, default 0.8): how far thin bright strokes keep their brightest tap
+        static const float boost = [] { const char* e = std::getenv("FO2_TEXT_BOOST"); return e ? std::strtof(e, nullptr) : 0.8f; }();
         glUniform1f(boostLoc, shrinks ? boost : 0.0f);
     }
     glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -2049,8 +2049,8 @@ STDMETHODIMP IDirect3DDevice9GLES::Present(const RECT* pSourceRect, const RECT* 
     const uint32_t frame = ++g_d3d9PresentCount;
     // Tests on consoles without a framebuffer to read (Wayland): creating /tmp/fo2_shot saves the next frame shown, like L1 + R2
     if (frame % 30 == 0 && access("/tmp/fo2_shot", F_OK) == 0) { unlink("/tmp/fo2_shot"); g_screenshotRequest = true; }
-    if (frame % 30 == 0 && access("/tmp/as2_trace", F_OK) == 0) {
-        unlink("/tmp/as2_trace");
+    if (frame % 30 == 0 && access("/tmp/fo2_trace", F_OK) == 0) {
+        unlink("/tmp/fo2_trace");
         g_traceFrameOverride = static_cast<int>(frame);   // draws of the next frame see frame as the count
         std::printf("[TRACE] tracing frame %u\n", frame);
     }
@@ -2142,7 +2142,7 @@ STDMETHODIMP IDirect3DDevice9GLES::Present(const RECT* pSourceRect, const RECT* 
             { auto& pc = d3d9_gles::programBinaryCache();
               if (pc.ok) std::printf("[NFSU2 PERF] program binary cache: %u loaded, %u saved, %u rejected; failed links: %u skipped, %u remembered\n", pc.loaded, pc.saved, pc.rejected, pc.failuresSkipped, pc.failuresSaved); }
             // The detailed report (every thread's /proc stat, memory, I/O, waits) took ~25 ms of the render thread every 120
-            // frames: a stutter every 2 s in play (found in the Alien Shooter 2 port, same code). Only with NFSU2_PERF_DETAIL=1
+            // frames: a stutter every 2 s in play (this runtime's report, 2.2.1). Only with NFSU2_PERF_DETAIL=1
             // (tests); the line above stays.
             static const bool detail = [] { const char* e = std::getenv("NFSU2_PERF_DETAIL"); return e && e[0] == '1'; }();
             if (detail) perfThreadsReport(120, wallAcc / 120.0, glsc::driverNs() / 1e6 / 120.0, drawAcc / 120.0);
@@ -2802,7 +2802,7 @@ void IDirect3DDevice9GLES::createBackBufferTarget(UINT width, UINT height) {
     m_bbFbo = fbos[0];
 #ifndef __ANDROID__
     if (ring) presenter::setSlots(texs, fbos, count);
-    if (ring && m_presentParams.SwapEffect == D3DSWAPEFFECT_COPY && !std::getenv("AS2_NO_KEEP_BUFFER")) {
+    if (ring && m_presentParams.SwapEffect == D3DSWAPEFFECT_COPY && !std::getenv("FO2_NO_KEEP_BUFFER")) {
         glGenTextures(1, &m_keepTex);
         glBindTexture(GL_TEXTURE_2D, m_keepTex);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
@@ -4058,8 +4058,8 @@ void IDirect3DDevice9GLES::traceDraw(const char* kind, UINT prims) {
         if (t->GetType() == D3DRTYPE_TEXTURE) static_cast<IDirect3DTexture9GLES*>(t)->GetLevelDesc(0, &d);
         else if (t->GetType() == D3DRTYPE_CUBETEXTURE) static_cast<IDirect3DCubeTexture9GLES*>(t)->GetLevelDesc(0, &d);
         static const bool s_dump = std::getenv("NFSU2_TRACE_DUMP") != nullptr;
-        // AS2_TRACE_GLDUMP=1: level 0 as GL holds it (read back through an FBO), once per texture.
-        static const bool s_glDump = std::getenv("AS2_TRACE_GLDUMP") != nullptr;
+        // FO2_TRACE_GLDUMP=1: level 0 as GL holds it (read back through an FBO), once per texture.
+        static const bool s_glDump = std::getenv("FO2_TRACE_GLDUMP") != nullptr;
         if (s_glDump && t->GetType() == D3DRTYPE_TEXTURE) {
             static std::set<void*> s_glDone;
             IDirect3DSurface9GLES* sf = static_cast<IDirect3DTexture9GLES*>(t)->getSurfaceLevel(0);

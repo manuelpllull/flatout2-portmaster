@@ -103,7 +103,7 @@ static void preparePadMapping(int index) {
         std::printf("[NFSU2 PAD] installed R36S mapping (%d): %s\n", r, m.c_str());
     }
     // Always: gamecontrollerdb.txt files the shared Anbernic GUID as the ODROID Go 2, whose layout differs.
-    if (name && std::strstr(name, "RG34XX-SP") && !std::getenv("AS2_KEEP_PAD_MAPPING")) {
+    if (name && std::strstr(name, "RG34XX-SP") && !std::getenv("FO2_KEEP_PAD_MAPPING")) {
         std::string m = std::string(guid) + "," + name + "," + kRG34XXSPPadMapping;
         const int r = SDL_GameControllerAddMapping(m.c_str());
         std::printf("[NFSU2 PAD] installed RG34XX-SP mapping (%d): %s\n", r, m.c_str());
@@ -442,7 +442,7 @@ int main(int argc, char** argv) {
     std::signal(SIGINT, signalHandler);
 
     std::printf("====================================================\n");
-    std::printf(" Alien Shooter 2 Reloaded - recompiled, Linux ARM64 \n");
+    std::printf(" FlatOut 2 - recompiled, Linux ARM64               \n");
     std::printf(" Game Directory: %s                                \n", config.gameDir.c_str());
     std::printf(" Frame Rate Cap: %u FPS                            \n", config.frameLimit);
     std::printf(" Language:       %s                                \n", config.language.c_str());
@@ -505,7 +505,7 @@ int main(int argc, char** argv) {
     Uint32 windowFlags = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN;
 
     g_window = SDL_CreateWindow(
-        "Alien Shooter 2: Reloaded",
+        "FlatOut 2",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         static_cast<int>(config.screenWidth), static_cast<int>(config.screenHeight),
         windowFlags
@@ -515,7 +515,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "SDL window with an alpha channel failed (%s); retrying without\n", SDL_GetError());
         SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
         g_window = SDL_CreateWindow(
-            "Alien Shooter 2: Reloaded",
+            "FlatOut 2",
             SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
             static_cast<int>(config.screenWidth), static_cast<int>(config.screenHeight),
             windowFlags
@@ -527,7 +527,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // Alien Shooter 2 presents with D3DSWAPEFFECT_COPY and draws over its previous frame: one back buffer,
+    // A game that presents with D3DSWAPEFFECT_COPY draws over its previous frame: one back buffer,
     // as it asks for (two in rotation made every other frame start from another picture: black flicker).
     setD3D9Compatibility(true, 1);
 

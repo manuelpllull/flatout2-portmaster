@@ -321,9 +321,9 @@ static uint32_t dispatchGuestD3D9Inner(uint32_t token,const uint32_t* args,uint3
             std::memset(histo,0,sizeof(histo));}}
     // Diagnostics: NFSU2_COM_SEQ=<present index> logs every COM call made during that frame.
     static const int seqFrame=[]{const char* e=std::getenv("NFSU2_COM_SEQ");return e?std::atoi(e):-1;}();
-    // Or on demand: creating /tmp/as2_seq logs the next whole frame (the file is removed).
+    // Or on demand: creating /tmp/fo2_seq logs the next whole frame (the file is removed).
     static uint32_t seqTriggerFrame=UINT32_MAX,seqPresents=0;
-    if(kind==2&&method==17&&++seqPresents%30==0&&::access("/tmp/as2_seq",F_OK)==0){::unlink("/tmp/as2_seq");seqTriggerFrame=seqPresents;}
+    if(kind==2&&method==17&&++seqPresents%30==0&&::access("/tmp/fo2_seq",F_OK)==0){::unlink("/tmp/fo2_seq");seqTriggerFrame=seqPresents;}
     if((seqFrame>=0&&static_cast<int>(getD3D9PresentCount())==seqFrame)||seqPresents==seqTriggerFrame)
         NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"NFSU2","COM seq kind=%u method=%u obj=%08x a1=%08x a2=%08x a3=%08x",kind,method,args[0],args[1],args[2],args[3]);
     std::lock_guard<std::recursive_mutex> lock(objectsMutex);

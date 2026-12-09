@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Alien Shooter 2: Reloaded lift driver (pcrecomp lift32, global-register model).
+"""FlatOut 2 lift driver (pcrecomp lift32, global-register model).
 
 Taken from the NFSU2 port (github.com/manuelpllull/nfsu2-recompiled-r36s, MIT):
 the same catalog and lift steps, without SPEED2.EXE's variant table. Hooks,
@@ -162,7 +162,7 @@ def cmd_lift(exe, catalog, outdir, split=400, names_path=None, prefix=""):
         if kind == "setjmp":
             call_rewrites.append((call, f"RECOMP_SETJMP_CALL(sub_{va:08X});"))
         elif kind == "longjmp":
-            call_rewrites.append((call, "RECOMP_CALL(as2_longjmp);"))
+            call_rewrites.append((call, "RECOMP_CALL(port_longjmp);"))
     md = Cs(CS_ARCH_X86, CS_MODE_32)
     md.detail = True
     lifter = Lifter(iat_map=iat, func_names={}, lifted=lifted, precise_carry=True,

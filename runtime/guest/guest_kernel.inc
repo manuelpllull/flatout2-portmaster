@@ -478,8 +478,8 @@ void processEntry(bool first){
     snapshot->second.processConsumed=true;ret(1,2);
 }
 void processFirst(){processEntry(true);}void processNext(){processEntry(false);}
-namespace as2 { bool closeMapping(uint32_t handle); }   // as2_imports.inc: file mappings
-void closeHandle(){if(closeGuestFile(arg(0))||as2::closeMapping(arg(0))||moduleSnapshots.erase(arg(0))||kernelHandleAliases.erase(arg(0))||threadHandles.erase(arg(0))||eventHandles.erase(arg(0))||eraseGuestMutex(arg(0))){ret(1,1);return;}lastError=6;ret(0,1);}
+namespace win32x { bool closeMapping(uint32_t handle); }   // win32_extra_imports.inc: file mappings
+void closeHandle(){if(closeGuestFile(arg(0))||win32x::closeMapping(arg(0))||moduleSnapshots.erase(arg(0))||kernelHandleAliases.erase(arg(0))||threadHandles.erase(arg(0))||eventHandles.erase(arg(0))||eraseGuestMutex(arg(0))){ret(1,1);return;}lastError=6;ret(0,1);}
 struct RegistryValue {uint32_t type;std::vector<uint8_t> bytes;};
 std::map<std::string,RegistryValue> gameRegistry;
 std::map<uint32_t,bool> registryHandles;

@@ -1,8 +1,8 @@
-/* Alien Shooter 2: Reloaded - the NFSU2 native modules the runtime calls, without their NFSU2 content.
+/* The NFSU2 native modules the runtime calls, without their NFSU2 content.
  *
  * NFSU2 replaced some SPEED2.EXE functions with native code (overrides.c) and patched its HUD and frame
- * pacing for wide screens (widescreen.c). Alien Shooter 2 has neither yet: no lifted function is
- * overridden, and the game keeps its own geometry and pacing. */
+ * pacing for wide screens (widescreen.c). FlatOut 2 uses one override (the video
+ * decoder below) and keeps its own geometry and pacing. */
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -15,14 +15,14 @@
 
 /* setjmp/longjmp (config/setjmp.txt; the call-site macro is RECOMP_SETJMP_CALL in arm64_guest.h).
  * Each guest thread keeps a few host jmp_bufs, one per guest jmp_buf address in use. */
-typedef struct { uint32_t guest; jmp_buf host; } as2_jump_slot;
-static _Thread_local as2_jump_slot as2_slots[16];
-static _Thread_local unsigned as2_next_slot;
+typedef struct { uint32_t guest; jmp_buf host; } port_jump_slot;
+static _Thread_local port_jump_slot port_slots[16];
+static _Thread_local unsigned port_next_slot;
 
-jmp_buf* as2_setjmp_slot(uint32_t guest_jmp_buf) {
+jmp_buf* port_setjmp_slot(uint32_t guest_jmp_buf) {
     for (unsigned i = 0; i < 16; ++i)
-        if (as2_slots[i].guest == guest_jmp_buf) return &as2_slots[i].host;
-    as2_jump_slot* s = &as2_slots[as2_next_slot++ % 16];
+        if (port_slots[i].guest == guest_jmp_buf) return &port_slots[i].host;
+    port_jump_slot* s = &port_slots[port_next_slot++ % 16];
     s->guest = guest_jmp_buf;
     return &s->host;
 }
@@ -31,10 +31,10 @@ jmp_buf* as2_setjmp_slot(uint32_t guest_jmp_buf) {
  * (ebp ebx edi esi, esp at the call's return slot, SEH registration at +0x18), eax = value or 1,
  * then back into the function that called _setjmp3. Its __try levels (local unwind) are not run:
  * the only callers here are D3DX's libjpeg error handlers, which have none. */
-void as2_longjmp(void) {
+void port_longjmp(void) {
     const uint32_t jb = *(const uint32_t*)ADDR(g_esp + 4), value = *(const uint32_t*)ADDR(g_esp + 8);
     for (unsigned i = 0; i < 16; ++i) {
-        if (as2_slots[i].guest != jb) continue;
+        if (port_slots[i].guest != jb) continue;
         g_ebp = *(const uint32_t*)ADDR(jb);
         g_ebx = *(const uint32_t*)ADDR(jb + 4);
         g_edi = *(const uint32_t*)ADDR(jb + 8);
@@ -42,9 +42,9 @@ void as2_longjmp(void) {
         g_esp = *(const uint32_t*)ADDR(jb + 16) + 4;
         *(uint32_t*)ADDR(g_fs_base) = *(const uint32_t*)ADDR(jb + 0x18);
         g_eax = value ? value : 1;
-        longjmp(as2_slots[i].host, 1);
+        longjmp(port_slots[i].host, 1);
     }
-    fprintf(stderr, "[AS2] longjmp to jmp_buf %08x that no _setjmp3 call site recorded\n", jb);
+    fprintf(stderr, "[FO2] longjmp to jmp_buf %08x that no _setjmp3 call site recorded\n", jb);
     abort();
 }
 
@@ -263,28 +263,27 @@ static void vorbis_lsp_to_curve(float* curve, const int32_t* map, int n, int ln,
 }
 
 /* cdecl entry points: arguments above the return address, which the callee's ret pops. */
-#define AS2_ARG(n) (*(const uint32_t*)ADDR(g_esp + 4 + 4 * (n)))
-static float as2_argf(int n) { float f; uint32_t v = AS2_ARG(n); memcpy(&f, &v, 4); return f; }
+#define PORT_ARG(n) (*(const uint32_t*)ADDR(g_esp + 4 + 4 * (n)))
+static float port_argf(int n) { float f; uint32_t v = PORT_ARG(n); memcpy(&f, &v, 4); return f; }
 /* mdct_backward(mdct_lookup*, float* in, float* out) */
-static void as2_mdct_backward(void) {
-    mdct_backward((const guest_mdct_lookup*)ADDR(AS2_ARG(0)), (const float*)ADDR(AS2_ARG(1)), (float*)ADDR(AS2_ARG(2)));
+static void port_mdct_backward(void) {
+    mdct_backward((const guest_mdct_lookup*)ADDR(PORT_ARG(0)), (const float*)ADDR(PORT_ARG(1)), (float*)ADDR(PORT_ARG(2)));
     g_esp += 4;
 }
 /* vorbis_lsp_to_curve(float* curve, int* map, int n, int ln, float* lsp, int m, float amp, float ampoffset) */
-static void as2_lsp_to_curve(void) {
-    vorbis_lsp_to_curve((float*)ADDR(AS2_ARG(0)), (const int32_t*)ADDR(AS2_ARG(1)), (int32_t)AS2_ARG(2), (int32_t)AS2_ARG(3),
-                        (float*)ADDR(AS2_ARG(4)), (int32_t)AS2_ARG(5), as2_argf(6), as2_argf(7));
+static void port_lsp_to_curve(void) {
+    vorbis_lsp_to_curve((float*)ADDR(PORT_ARG(0)), (const int32_t*)ADDR(PORT_ARG(1)), (int32_t)PORT_ARG(2), (int32_t)PORT_ARG(3),
+                        (float*)ADDR(PORT_ARG(4)), (int32_t)PORT_ARG(5), port_argf(6), port_argf(7));
     g_esp += 4;
 }
 
 void fo2_video_decode_frame(void);   /* fo2_video.c */
 
 nfs_override_fn nfs_override_lookup(uint32_t va) {
-    /* Alien Shooter 2's addresses were longjmp 0x0056FC68, mdct_backward 0x00564060, lsp_to_curve 0x00569970.
-       FlatOut2.exe's (FMOD 3.75 links the same libvorbis) are filled in once found. */
+    /* longjmp and the libvorbis functions (FMOD 3.75 links libvorbis) are not overridden in FlatOut2.exe yet. */
     switch (va) {
     case 0x004C8890u: return fo2_video_decode_frame;
-    default: (void)as2_longjmp; (void)as2_mdct_backward; (void)as2_lsp_to_curve; return NULL;
+    default: (void)port_longjmp; (void)port_mdct_backward; (void)port_lsp_to_curve; return NULL;
     }
 }
 int nfs_override_count(void) { return 1; }

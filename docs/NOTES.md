@@ -165,7 +165,7 @@ writes the render size into device.cfg before each launch: the check passes and 
 
 **Videos (blocky, "bad DivX").** The AVI player (0x4C8F00 / 0x4C8520) feeds a codec at 0x63A000-0x64F000
 whose IDCT table (0x63FFF3) is filled with SSE2 routines (0x649360, 0x649860) unconditionally. Ruled out so far:
-the async texture/surface lock paths (same blocks with AS2_ASYNC_SURFACE_LOCKS=0 NFSU2_ASYNC_TEX=0); the SSE2
+the async texture/surface lock paths (same blocks with FO2_ASYNC_SURFACE_LOCKS=0 NFSU2_ASYNC_TEX=0); the SSE2
 lifting (scratchpad difftest of simd32.py against real SSE2 intrinsics, 20 forms x 20,000 random inputs: all
 exact); fild/fistp qword copies (none in the codec). Masking SSE2 in CPUID (FO2_CPUID_EDX_OFF=4000000) changes
 nothing; masking SSE stops the game at boot (it requires SSE). (History: the native decoder below replaced all this.) Videos were then turned off: config/hooks.txt puts a hook
@@ -204,11 +204,11 @@ now (FO2_GPU_STRETCH=0: the CPU path).
 
 **Audio (first look).** FMOD 3.75 mixes in software into one 16 KB (93 ms) looping DirectSound buffer
 (caps report no hardware buffers; the 3D primary is accepted, 3D secondaries refused). audio_mixer.h now
-counts stream stretches played again without new data ([AS2 AUDIO] "stream stretches replayed"): none in a
+counts stream stretches played again without new data ([FO2 AUDIO] "stream stretches replayed"): none in a
 race with SDL callbacks of 1024 or 512 frames (FO2_AUDIO_SAMPLES), so FMOD keeps up with the cursor. The
 game's audio settings are ordinary (Settings.Audio.* in options.cfg). The user hears debris sounds cut off
 half way: FMOD's software channels being stolen. FSOUND_Init is 0x61A3A9, called at 0x4207AA with (mixrate, 64,
-0x2000) (found from the arguments on the guest stack at DirectSoundCreate, AS2_SOUND_TRACE; return addresses
+0x2000) (found from the arguments on the guest stack at DirectSoundCreate, FO2_SOUND_TRACE; return addresses
 read dead0000 in lifted code); a hook there (config/hooks.txt) raises the channels to 128 (FO2_FMOD_CHANNELS,
 0 = the game's 64). Not confirmed by ear yet.
 
@@ -281,7 +281,7 @@ now also hides it from IsProcessorFeaturePresent(10), so the CRT takes its x87 m
 (a whole build without NFS_X87_LW: `build_guest.ps1 -NoLW`), rdtsc (only random seeds), MojoShader's depth
 correction and vertex precision (highp). MojoShader's `vs_a0.x = int(x)` truncates where D3D rounds to the
 nearest: rewritten as `int(floor(x + 0.5))` (d3d9_gles_shaders.h roundAddressRegister, FO2_A0_ROUND=0 off),
-correct but not the cause. A frame trace (touch /tmp/as2_trace; the trace now prints each DrawPrimitive's
+correct but not the cause. A frame trace (touch /tmp/fo2_trace; the trace now prints each DrawPrimitive's
 positions: tracePositions) found it: the particles (sparks, dust) are triangle strips of 24-byte vertices
 (position, colour, uv) from a 1 MB dynamic buffer, drawn with a plain position x c0..c3 shader and ONE/ONE
 blending, one fixed-size slot per particle; the end of some slots is never written by the lifted code (24 zero

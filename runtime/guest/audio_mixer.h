@@ -100,7 +100,7 @@ class PcmMixer {
 public:
     PcmMixer(){(void)nfs_audio::upsampleKernel();} // No filter construction in the real-time callback.
     std::mutex mutex;
-    // Every DirectSound buffer holds a slot from its creation: Alien Shooter 2 loads 225+ sounds at once
+    // Every DirectSound buffer holds a slot from its creation: a game can load hundreds of sounds at once
     // (128 slots ran out: DSERR_ALLOCATED for the rest and for the music).
     std::array<std::shared_ptr<PcmVoice>,1024> voices{};
     unsigned rate=48000;

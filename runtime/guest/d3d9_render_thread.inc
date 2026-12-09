@@ -28,10 +28,10 @@ enum Op:uint16_t {OpDevice,OpAddRef,OpRelease,OpStateBlock,OpSync,OpFunction,OpR
 struct SyncSlot {uint32_t token=0;const uint32_t* args=nullptr;uint32_t count=0;uint32_t result=0;std::exception_ptr error;std::function<void()> fn;std::atomic<bool> done{false};};
 struct Cmd {uint16_t op;uint16_t method;uint32_t a[9];const void* p0;const void* p1;void* obj;void* obj2;SyncSlot* sync;};
 
-// Ring of queued calls (AS2_QUEUE_BITS, default 16: 65536 calls). A ring small enough for the L2 (12 bits)
-// was measured in Alien Shooter 2: the cache misses on the stores went, but the game thread then waited on a
+// Ring of queued calls (FO2_QUEUE_BITS, default 16: 65536 calls). A ring small enough for the L2 (12 bits)
+// was measured: the cache misses on the stores went, but the game thread then waited on a
 // full ring (sched_yield) for more than it saved.
-const uint32_t queueSize=[]{const char* e=std::getenv("AS2_QUEUE_BITS");int b=e?std::atoi(e):16;return 1u<<(b<10?10:b>16?16:b);}();
+const uint32_t queueSize=[]{const char* e=std::getenv("FO2_QUEUE_BITS");int b=e?std::atoi(e):16;return 1u<<(b<10?10:b>16?16:b);}();
 Cmd* queue=nullptr;
 std::atomic<uint32_t> head{0},tail{0};
 std::atomic<bool> running{false},sleeping{false};
@@ -71,7 +71,7 @@ void forgetShadow(){
     s.vsValid=s.psValid=s.declValid=s.fvfValid=s.ibValid=false;
 }
 uint64_t filtered=0;
-// GetViewport (Alien Shooter 2: ~26 a frame) answered from the last viewport set or read, without a synchronous
+// GetViewport (dozens a frame in some games) answered from the last viewport set or read, without a synchronous
 // call. Unknown after SetRenderTarget (which resets it), a state-block Apply and any other synchronous call.
 D3DVIEWPORT9 viewportShadow{};bool viewportKnown=false;
 std::unordered_map<uint32_t,IUnknown*> plainSurfaces;   // CreateOffscreenPlainSurface handle -> native (surfaceLockAsync)
@@ -575,13 +575,13 @@ bool textureLockAsync(uint32_t method,const uint32_t* args,uint32_t* count,uint3
     }
     freeGuest(L.guest);*count=2;*result=D3D_OK;return true;
 }
-// ---- Surface locks without waiting (Alien Shooter 2: its HUD text textures, ~20-45 lock/unlock pairs a frame) ----
+// ---- Surface locks without waiting (HUD text textures: dozens of lock/unlock pairs a frame) ----
 // A plain texture level (not a render target, not DXT) gets a guest copy of its pixels, read once through the
 // render thread. Its locks hand out that copy at once; an unlock that may have written queues the whole surface
 // for upload. The copies are dropped by what can change pixels behind them: the device's copy calls
 // (UpdateSurface ... ColorFill), Reset, and a lock of the owning texture. A copy belongs to one native surface:
 // a handle reused by another object is caught there (the campaign creates and frees textures by the thousand,
-// so a global epoch would refill every copy every frame). AS2_ASYNC_SURFACE_LOCKS=0: the synchronous path.
+// so a global epoch would refill every copy every frame). FO2_ASYNC_SURFACE_LOCKS=0: the synchronous path.
 struct SurfaceShadow {uint32_t guest=0,pitch=0,rows=0,rowBytes=0,bpp=0,flags=0,parent=0;IUnknown* native=nullptr;bool locked=false,stale=false;};
 std::unordered_map<uint32_t,SurfaceShadow> surfaceShadows;
 void dropSurfaceShadows(uint32_t parent=0){   // 0: all of them
@@ -603,7 +603,7 @@ void sweepSurfaceShadows(){
 // pixels back into the native surface) runs on this thread; their LockRect stays synchronous, since it
 // must see a queued GetRenderTargetData. A handle reused by another object leaves the set (sweep).
 bool surfaceLockAsync(uint32_t method,const uint32_t* args,uint32_t* count,uint32_t* result){
-    static const bool on=[]{const char* e=std::getenv("AS2_ASYNC_SURFACE_LOCKS");return !(e&&e[0]=='0');}();
+    static const bool on=[]{const char* e=std::getenv("FO2_ASYNC_SURFACE_LOCKS");return !(e&&e[0]=='0');}();
     if(!on)return false;
     if(method==14){
         auto plain=plainSurfaces.find(args[0]);
@@ -884,7 +884,7 @@ bool tryDeferImpl(uint32_t kind,uint32_t method,const uint32_t* args,uint32_t* c
         if(method==23)return createTextureAsync(deviceNative,args,count,result);
         if(method==48){if(!viewportKnown||!args[1])return false;std::memcpy(pointer(args[1]),&viewportShadow,sizeof(D3DVIEWPORT9));*count=2;return true;}
         if(asyncBuffersOn()&&(method==30||method==32||method==36)){
-            // Alien Shooter 2's ground streaming (~1 of each a frame), without waiting for the render thread:
+            // Streamed resources (about one of each a frame), without waiting for the render thread:
             // CreateOffscreenPlainSurface makes a CPU-only surface (no GL), so it runs here; UpdateSurface and
             // GetRenderTargetData are queued (the game's next lock of the destination is synchronous anyway).
             if(method==36){if(args[6])return false;*result=dispatchGuestD3D9Inner(methodBase+2*4096+36*16,args,count);
@@ -995,7 +995,7 @@ bool tryDeferImpl(uint32_t kind,uint32_t method,const uint32_t* args,uint32_t* c
         Object* op=cachedObject(args[0]);if(!op||static_cast<uint32_t>(op->kind)!=kind)return false;
         Object& o=*op;
         if(method==2&&o.references<=1){
-            // Buffers, textures without surface wrappers, and surfaces (Alien Shooter 2 frees ~2 of each a
+            // Buffers, textures without surface wrappers, and surfaces (a game can free a few of each a
             // frame while it streams its ground tiles). A surface of a texture retires its parent's wrapper
             // too when that was the last one (the parent's native reference went with its own last Release).
             const bool kindOk=kind==6||kind==7||kind==5||(kind==3&&!o.parent);

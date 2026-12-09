@@ -39,7 +39,7 @@ $units = @(
     @{ src = "$rt\host\main.cpp"; cmd = 'c++'; args = @('-std=c++17') + $opt + $appDef + $appInc }
     @{ src = "$rt\guest\guest_runtime.cpp"; cmd = 'c++'; args = @('-std=c++17') + $opt + $appDef + $appInc }
     @{ src = "$rt\guest\d3d9_bridge.cpp"; cmd = 'c++'; args = @('-std=c++17') + $opt + $appDef + $appInc }
-    @{ src = "$rt\native\as2_native.c"; cmd = 'cc'; args = $opt + $appDef + $appInc }
+    @{ src = "$rt\native\port_native.c"; cmd = 'cc'; args = $opt + $appDef + $appInc }
     @{ src = "$rt\native\fo2_video.c"; cmd = 'cc'; args = $opt + $appDef + $appInc }
 )
 foreach ($c in 'mojoshader.c', 'mojoshader_common.c', 'profiles\mojoshader_profile_common.c', 'profiles\mojoshader_profile_glsl.c') {

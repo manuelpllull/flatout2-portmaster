@@ -120,7 +120,7 @@ struct GLTextureObject {
     // re-specified as RGB565: DXT colours are 565 already, and it halves their memory on the R36S.
     UINT width = 0, height = 0;
     bool rgb565 = false, formatDecided = false;
-    // A1R5G5B5 / X1R5G5B5 textures (Alien Shooter 2's sprites) stored as RGBA5551: the same pixels as the
+    // A1R5G5B5 / X1R5G5B5 textures (2D sprites) stored as RGBA5551: the same pixels as the
     // RGBA8 they were converted to, at half the memory and the GPU's texture bandwidth.
     bool rgba5551 = false;
     int64_t* glBytes = nullptr;
@@ -315,7 +315,7 @@ public:
             if (m_owner && !m_owner->formatDecided && !m_owner->renderTarget) {
                 m_owner->formatDecided = true;
                 if ((m_format == D3DFMT_A1R5G5B5 || m_format == D3DFMT_X1R5G5B5) && m_owner->target == GL_TEXTURE_2D &&
-                    !std::getenv("AS2_NO_5551")) {
+                    !std::getenv("FO2_NO_5551")) {
                     m_owner->respecifyAs5551();
                 } else {
                     bool opaque = m_format == D3DFMT_A8B8G8R8;
@@ -348,7 +348,7 @@ public:
             std::vector<uint8_t>().swap(m_upload);
             m_uploaded = true;
         }
-        // Relocked levels keep their copy, within a budget: Alien Shooter 2's campaign relocks hundreds of
+        // Relocked levels keep their copy, within a budget: a game can relock hundreds of
         // 256x256 tiles (200+ MB of copies on a 2 GB device, sharing it with the GPU). Over the budget a 32-bit
         // level that GL holds exactly is read back at its next lock instead.
         constexpr int64_t kShadowBudget = 48ll << 20;

@@ -54,7 +54,7 @@
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
-// Alien Shooter 2's GDI text (as2_imports.inc): glyphs rasterized from a TrueType font at the requested size.
+// GDI text (win32_extra_imports.inc): glyphs rasterized from a TrueType font at the requested size.
 #define STB_TRUETYPE_IMPLEMENTATION
 #define STBTT_STATIC
 #include "../../third_party/stb/stb_truetype.h"
@@ -166,7 +166,7 @@ std::atomic<uint64_t> statMachineLocks{0},statMachineWaits{0},statSyncWaits{0},s
 extern "C" void nfsWaitAdd(int kind,uint64_t ns);
 extern "C" bool nfsIsGameThread();
 extern "C" void nfsCsWait(uint32_t address,uint64_t ns);
-// NFSU2's effect-state capture (src/runtime/fx_cache.c) is not part of the Alien Shooter 2 build.
+// NFSU2's effect-state capture (src/runtime/fx_cache.c) is not part of this build.
 extern "C" int nfs_fx_cap_depth = 0;
 extern "C" void nfs_fx_capture(uint32_t, const uint32_t*, uint32_t, int) {}
 class MachineMutex {
@@ -509,7 +509,6 @@ void moduleHandle() {
     if(!arg(0)) { ret(imageBase,1); return; }
     auto name=lower(guestString(arg(0)));
     auto separator=name.find_last_of("/\\"); if(separator!=std::string::npos) name=name.substr(separator+1);
-    if(name=="alienshooter.exe") { ret(imageBase,1); return; }
     if(name.find('.')==std::string::npos) name+=".dll";
     if(uint32_t loaded=guestModuleHandle(name)) { ret(loaded,1); return; }
     auto module=modules.find(name);
@@ -627,7 +626,7 @@ uint32_t callGuest(uint32_t va,const std::vector<uint32_t>& args,uint32_t cleanu
 #include "guest_input.inc"
 #include "guest_audio.inc"
 #include "guest_network.inc"
-#include "as2_imports.inc"
+#include "win32_extra_imports.inc"
 #include "fo2_msvcrt.inc"
 #include "fo2_imports.inc"
 void testGuestScheduling(){
@@ -697,7 +696,7 @@ recomp_func_t resolveFunction(const std::string& dll, const std::string& name) {
         if (name=="HeapDestroy") return heapDestroy;
         if (name=="GetProcessHeap") return getProcessHeap;
     }
-    {auto found=as2::functions.find(dll+"!"+name);if(found!=as2::functions.end())return found->second;}
+    {auto found=win32x::functions.find(dll+"!"+name);if(found!=win32x::functions.end())return found->second;}
     {auto found=fo2::functions.find(dll+"!"+name);if(found!=fo2::functions.end())return found->second;}
     {auto found=fo2::exeFunctions.find(dll+"!"+name);if(found!=fo2::exeFunctions.end())return found->second;}
     return unsupported;
@@ -1354,17 +1353,17 @@ std::string connectGuestRuntime(const char* executable) {
             nfs_widescreen_init(hostGameRoot.c_str());
             NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"NFSU2","Widescreen: %d HUD offsets loaded",nfs_widescreen_hud_entries());
         }else NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"NFSU2","Widescreen disabled: original 4:3 geometry");
-        // (NFSU2 rewrote its own resolution table here; Alien Shooter 2 reads its size from AlienShooter.cfg.)
+        // (NFSU2 rewrote its own resolution table here; FlatOut 2 reads its mode from device.cfg.)
         memory->commit(stackBase,stackSize); memory->commit(tib,0x1000);
         State fresh; fresh.esp=stackBase+stackSize-64; fresh.fs=tib; fresh.load();
         write32(tib,0xffffffff); write32(tib+4,stackBase+stackSize); write32(tib+8,stackBase); write32(tib+0x18,tib);
         initializeStaticTLS(tib);
         testStaticTLS(tib);
-        // testLiftedCopy() calls SPEED2.EXE's memcpy at 0x401000; that address is other code in AlienShooter.exe.
+        // testLiftedCopy() calls SPEED2.EXE's memcpy at 0x401000; that address is other code in FlatOut2.exe.
         testGuestScheduling();
         testGuestInput();
         testGuestSoundCaps();
-        // These call the guest's own imports by name: a test whose import AlienShooter.exe does not have is skipped.
+        // These call the guest's own imports by name: a test whose import FlatOut2.exe does not have is skipped.
         for (auto test : {testGuestTimers, testGuestFileTime, testGuestCriticalSections}) {
             try { test(); }
             catch (const GuestStop& stop) {
@@ -1853,16 +1852,16 @@ void getGuestPointer(float& x,float& y){x=guestPointerX.load();y=guestPointerY.l
 // (ShowCursor count below 0) or before the game loaded one.
 extern "C" const uint32_t* guestCursorImage(int* width,int* height,int* hotX,int* hotY,float* x,float* y){
     if(cursorVisibility<0||!currentCursor)return nullptr;
-    std::shared_ptr<const as2::CursorImage> image;
-    {std::lock_guard<std::mutex> lock(as2::cursorMutex);auto it=as2::cursorImages.find(currentCursor);image=it!=as2::cursorImages.end()?it->second:as2::firstCursor;}
+    std::shared_ptr<const win32x::CursorImage> image;
+    {std::lock_guard<std::mutex> lock(win32x::cursorMutex);auto it=win32x::cursorImages.find(currentCursor);image=it!=win32x::cursorImages.end()?it->second:win32x::firstCursor;}
     if(!image)return nullptr;   // images live until exit (DestroyCursor keeps them)
     *width=image->width;*height=image->height;*hotX=image->hotX;*hotY=image->hotY;*x=guestPointerX.load();*y=guestPointerY.load();
     return image->rgba.data();
 }
 bool guestCursorIsCrosshair(){
     if(cursorVisibility<0||!currentCursor)return false;
-    std::lock_guard<std::mutex> lock(as2::cursorMutex);auto it=as2::cursorImages.find(currentCursor);
-    return it!=as2::cursorImages.end()&&it->second->crosshair;
+    std::lock_guard<std::mutex> lock(win32x::cursorMutex);auto it=win32x::cursorImages.find(currentCursor);
+    return it!=win32x::cursorImages.end()&&it->second->crosshair;
 }
 extern "C" int as2CursorIsCrosshair(){return guestCursorIsCrosshair()?1:0;}   // for the D3D9 layer's overlay
 void turnGuestWheel(int notches){enqueueGuestWheel(notches);}

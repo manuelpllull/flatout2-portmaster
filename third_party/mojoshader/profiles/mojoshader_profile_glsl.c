@@ -1827,7 +1827,7 @@ void emit_GLSL_DEFI(Context *ctx)
     pop_output(ctx);
 } // emit_GLSL_DEFI
 
-// Local change for the Alien Shooter 2 port (not from upstream). ps_1_1-1_3 "texcoord tN": tN, which
+// Local change (not from upstream). ps_1_1-1_3 "texcoord tN": tN, which
 // already holds texture coordinate N here (emit_GLSL_TEXLD reads its coordinates from it), clamped to
 // [0, 1] with w = 1. ps_1_4 "texcrd dst, src": the coordinates of src, w = 1.
 void emit_GLSL_TEXCRD(Context *ctx)

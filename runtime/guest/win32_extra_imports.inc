@@ -1,16 +1,16 @@
-// Alien Shooter 2: Reloaded - the Win32 imports of AlienShooter.exe that the NFSU2 runtime does not have.
+// Win32 imports that the NFSU2 runtime does not have (GDI text, cursors, file mappings, ...).
 // Included by guest_runtime.cpp after the other guest_*.inc files; resolveFunction() looks names up in
-// as2Functions ("dll!name", lower-case dll) before giving up with unsupported().
+// win32x::functions ("dll!name", lower-case dll) before giving up with unsupported().
 // Each handler is stdcall: ret(value, argument count). Calls that the game has not needed yet in a real
-// way log once ("AS2 import") so the log shows where work is still missing.
+// way log once ("FO2 import") so the log shows where work is still missing.
 
 #include "vkbd_font.h"   // runtime/d3d9_gles: DejaVu Sans Bold 12 px atlas, used by DrawText below
 
-namespace as2 {
+namespace win32x {
 
 void logOnce(const char* what){
     static std::set<std::string> seen;
-    if(seen.insert(what).second)NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"AS2","AS2 import %s (from %08x)",what,g_cur_func);
+    if(seen.insert(what).second)NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"FO2","FO2 import %s (from %08x)",what,g_cur_func);
 }
 uint16_t read16(uint32_t va){uint16_t v;std::memcpy(&v,ptr(va,2),2);return v;}
 void write16(uint32_t va,uint16_t v){std::memcpy(ptr(va,2),&v,2);}
@@ -118,7 +118,7 @@ void lcMapStringA(){  // (lcid, flags, src, count, dst, dstCount)
 void consoleCP(){ret(437,0);}
 void writeConsoleA(){
     const uint32_t n=arg(2);
-    if(n)NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"AS2","console: %s",guestStringN(arg(1),static_cast<int32_t>(std::min<uint32_t>(n,512))).c_str());
+    if(n)NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"FO2","console: %s",guestStringN(arg(1),static_cast<int32_t>(std::min<uint32_t>(n,512))).c_str());
     if(arg(3))write32(arg(3),n);ret(1,5);
 }
 void writeConsoleW(){if(arg(3))write32(arg(3),arg(2));ret(1,5);}
@@ -168,7 +168,7 @@ void globalMemoryStatus(){  // MEMORYSTATUS: the handheld's memory as a 2009 PC 
 // --- kernel32: exceptions, process ----------------------------------------------------------------------
 void raiseException(){
     throw GuestStop("RaiseException code "+hex(arg(0))+" flags "+hex(arg(1))+" from "+hex(g_cur_func)+
-                    " (SEH dispatch is not implemented in the AS2 runtime yet)");
+                    " (SEH dispatch is not implemented in this runtime yet)");
 }
 void rtlUnwind(){throw GuestStop("RtlUnwind from "+hex(g_cur_func)+" (SEH unwinding not implemented yet)");}
 void unhandledExceptionFilter(){throw GuestStop("UnhandledExceptionFilter from "+hex(g_cur_func));}
@@ -409,16 +409,16 @@ void loadCursorFromFileA(){
     std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
     std::shared_ptr<const CursorImage> decoded=decodeCursor(data.data(),data.size());
     std::shared_ptr<CursorImage> image;
-    if(decoded){   // attack.ANI: the crosshair shown while playing (as2_controls.h aims with the right stick then)
+    if(decoded){   // an animated cursor: its first frame is used
         image=std::make_shared<CursorImage>(*decoded);
         std::string lower(path.c_str());for(char& ch:lower)ch=char(std::tolower(static_cast<unsigned char>(ch)));
         image->crosshair=lower.find("attack")!=std::string::npos;
     }
-    if(!image){NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"NFSU2","[AS2] cursor %s not decoded (%zu bytes)",path.c_str(),data.size());ret(fakeCursor,1);return;}
+    if(!image){NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"NFSU2","[FO2] cursor %s not decoded (%zu bytes)",path.c_str(),data.size());ret(fakeCursor,1);return;}
     std::lock_guard<std::mutex> lock(cursorMutex);
     const uint32_t handle=nextCursorHandle++;
     cursorImages[handle]=image;if(!firstCursor)firstCursor=image;
-    NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"NFSU2","[AS2] cursor %s: %dx%d hotspot %d,%d -> %08x",path.c_str(),image->width,image->height,image->hotX,image->hotY,handle);
+    NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"NFSU2","[FO2] cursor %s: %dx%d hotspot %d,%d -> %08x",path.c_str(),image->width,image->height,image->hotX,image->hotY,handle);
     ret(handle,1);
 }
 void destroyCursor(){ret(1,1);}
@@ -470,7 +470,7 @@ int glyphIndex(unsigned char c){return (c>=32&&c<128)?c-32:('?'-32);}
 // TrueType glyphs (stb_truetype) at the size the game asks for: its fonts are Arial 9 and 11 px and Courier 11,
 // which the 12 px atlas scaled down by dropping whole rows and columns, before the display shrinks the picture
 // by another 0.8. Arial: DejaVu Sans Condensed Bold (about Arial's width); Courier: DejaVu Sans Mono Bold.
-// AS2_FONT / AS2_FONT_MONO name other .ttf files; without any, the atlas below is used.
+// FO2_FONT / FO2_FONT_MONO name other .ttf files; without any, the atlas below is used.
 struct TtFace{std::vector<unsigned char> data;stbtt_fontinfo info{};bool ok=false;};
 const TtFace* ttFace(bool mono){
     static TtFace faces[2];static bool tried[2]={false,false};
@@ -478,17 +478,17 @@ const TtFace* ttFace(bool mono){
     if(!tried[i]){
         tried[i]=true;
         std::vector<std::string> candidates;
-        if(const char* e=std::getenv(mono?"AS2_FONT_MONO":"AS2_FONT"))candidates.push_back(e);
+        if(const char* e=std::getenv(mono?"FO2_FONT_MONO":"FO2_FONT"))candidates.push_back(e);
         candidates.push_back(mono?"/usr/share/fonts/dejavu/DejaVuSansMono-Bold.ttf":"/usr/share/fonts/dejavu/DejaVuSansCondensed-Bold.ttf");
         candidates.push_back("/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf");
         for(const std::string& path:candidates){
             std::ifstream in(path,std::ios::binary);if(!in)continue;
             faces[i].data.assign(std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>());
             if(!faces[i].data.empty()&&stbtt_InitFont(&faces[i].info,faces[i].data.data(),stbtt_GetFontOffsetForIndex(faces[i].data.data(),0))){
-                faces[i].ok=true;NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"AS2","GDI text font: %s",path.c_str());break;
+                faces[i].ok=true;NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"FO2","GDI text font: %s",path.c_str());break;
             }
         }
-        if(!faces[i].ok)NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"AS2","GDI text: no TrueType font found, using the atlas");
+        if(!faces[i].ok)NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"FO2","GDI text: no TrueType font found, using the atlas");
     }
     return faces[i].ok?&faces[i]:nullptr;
 }
@@ -622,7 +622,7 @@ void createFontIndirectA(){  // LOGFONTA: lfHeight at 0 (negative: character hei
     std::string face=guestString(arg(0)+28);for(char& ch:face)ch=char(std::tolower(static_cast<unsigned char>(ch)));
     fonts[h]=Font{static_cast<int32_t>(read32(arg(0))),read32(arg(0)+16)>=600,face.find("courier")!=std::string::npos};
     static int logged=0;
-    if(logged++<4)NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"AS2","CreateFontIndirectA height %d weight %u face %s",static_cast<int32_t>(read32(arg(0))),read32(arg(0)+16),guestString(arg(0)+28).c_str());
+    if(logged++<4)NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"FO2","CreateFontIndirectA height %d weight %u face %s",static_cast<int32_t>(read32(arg(0))),read32(arg(0)+16),guestString(arg(0)+28).c_str());
     ret(h,1);
 }
 void getPixel(){ret(0,3);}
@@ -639,7 +639,7 @@ void createDIBSection(){  // (hdc, BITMAPINFO*, usage, void** bits, section, off
     const uint32_t handle=nextGdiHandle++;
     dibs[handle]=Dib{bits,width,height,bpp,stride};
     static int logged=0;
-    if(logged++<4)NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"AS2","CreateDIBSection %dx%d %u bpp",width,height,bpp);
+    if(logged++<4)NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"FO2","CreateDIBSection %dx%d %u bpp",width,height,bpp);
     ret(handle,6);
 }
 
@@ -649,14 +649,14 @@ void coInitialize(){ret(0,1);}
 void coUninitialize(){ret(0,0);}
 void coCreateInstance(){  // (clsid, outer, context, iid, out): no COM server here
     const uint32_t c=arg(0);
-    NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"AS2","CoCreateInstance clsid=%08x-%04x-%04x from %08x: not available",read32(c),read16(c+4),read16(c+6),g_cur_func);
+    NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"FO2","CoCreateInstance clsid=%08x-%04x-%04x from %08x: not available",read32(c),read16(c+4),read16(c+6),g_cur_func);
     if(arg(4))write32(arg(4),0);
     ret(0x80040154u,5);   // REGDB_E_CLASSNOTREG
 }
 void getOpenFileNameA(){ret(0,1);}
 void mciSendStringA(){  // (command, returnString, returnLength, callback): music comes later
     static int logged=0;
-    if(logged++<20)NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"AS2","mciSendStringA \"%s\" (music not played yet)",guestString(arg(0)).c_str());
+    if(logged++<20)NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"FO2","mciSendStringA \"%s\" (music not played yet)",guestString(arg(0)).c_str());
     if(arg(1)&&arg(2))*static_cast<char*>(ptr(arg(1),1))=0;
     ret(0,4);
 }
@@ -707,4 +707,4 @@ const std::map<std::string,recomp_func_t> functions={
     {"dsound.dll!#11",directSoundCreate},
 };
 
-}  // namespace as2
+}  // namespace win32x

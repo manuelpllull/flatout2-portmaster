@@ -389,17 +389,17 @@ void nfs_lw_mismatch(uint32_t va, int expected, int actual);
 #define RECOMP_ICALL_LW(d, target_va) RECOMP_ICALL(target_va)
 #endif
 
-// Alien Shooter 2: the CRT's setjmp/longjmp (config/setjmp.txt, rewritten by scripts/run_lift.py).
+// The CRT's setjmp/longjmp (config/setjmp.txt, rewritten by scripts/run_lift.py).
 // A lifted longjmp could only "return" to its own caller (RECOMP_ITAIL treats the saved RECOMP_RETADDR
 // as a return), leaving the caller running on the guest stack of the setjmp frame. Instead, the call
 // site keeps a host setjmp in this very function, keyed by the guest jmp_buf (the call's first
-// argument, on top of the guest stack); as2_longjmp (runtime/native/as2_native.c) loads the guest
+// argument, on top of the guest stack); port_longjmp (runtime/native/port_native.c) loads the guest
 // registers saved in that jmp_buf and longjmps here, where they are reloaded.
 #include <setjmp.h>
-extern jmp_buf* as2_setjmp_slot(uint32_t guest_jmp_buf);
-extern void as2_longjmp(void);
+extern jmp_buf* port_setjmp_slot(uint32_t guest_jmp_buf);
+extern void port_longjmp(void);
 #define RECOMP_SETJMP_CALL(func) do { \
-    jmp_buf* _sj = as2_setjmp_slot(MEM32(esp)); \
+    jmp_buf* _sj = port_setjmp_slot(MEM32(esp)); \
     if (setjmp(*_sj) == 0) { RECOMP_CALL(func); } \
     else { RECOMP_REGS_IN(); } \
 } while (0)
