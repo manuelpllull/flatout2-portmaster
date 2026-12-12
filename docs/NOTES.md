@@ -401,7 +401,7 @@ libmali, about 20% in the bridge spread over many functions, so only fewer draw 
 FO2_FMOD_WATCH=1: in each one the player's loops (distance 0-8, channels 12-18 and 21) have full 3D gain and non-zero volumes (up to 130-229).
 The "Language: Spanish" of the log is NFSU2's default written to a registry value (guest_kernel.inc); not checked whether FlatOut 2 reads it.
 
-**GKD Pixel II (ROCKNIX under Sway, Cortex-A35 1.512 GHz, Mali-G31 520 MHz, 975 MB, panel 480x640 turned by Sway).** The same binary runs at the first
+**GKD Pixel II (RogueOS, based on ROCKNIX, under Sway, Cortex-A35 1.512 GHz, Mali-G31 520 MHz, 975 MB, panel 480x640 turned by Sway).** The same binary runs at the first
 attempt, through Wayland (the launcher picks wayland, 640x480, cap 30 from /proc/device-tree/model). Automatic race: 28.7 FPS, 94% of frames at two refreshes,
 over 50 ms 0.5%, no second under 20 FPS, game thread 20-34 ms, GPU load 39%, audio through PulseAudio, FFmpeg 60. A large SSH copy killed the first Wi-Fi adapter: the
 game data went by SD card.
@@ -527,7 +527,7 @@ v1.0.0 kept as fo2.aarch64.v100). Automatic races through the launcher, 150 s, P
 gkd.ps1 / gkdsum.sh): v1.0.0 at the launcher's 30 FPS cap 26.5 FPS (game thread 28.8 ms, render thread 24.2), with FO2_CAP=60
 30.8 FPS (slowest block 54.8 ms); new build 28.3 FPS at the cap (game 23.6 ms, render 18.5) and 40.0 FPS with FO2_CAP=60 (slowest
 block 35.2 ms, game 20.9, render 18.8). Audio: 3,599 and 1,952 of 53,070 granules replayed with v1.0.0, none with the queue (6 to 8
-dry spells in 80 s, loading included). Picture not captured there (no grim on ROCKNIX): `touch /tmp/fo2_shot` now saves the next
+dry spells in 80 s, loading included). Picture not captured there (no grim on RogueOS): `touch /tmp/fo2_shot` now saves the next
 frame as screenshot_N.ppm (in the source, not yet in the installed binary); the user checks it by eye.
 
 **Shader hitches after the no-discard variants (user report on the GKD Pixel II, 2026-11-16).** The user felt "bigger drops" in
