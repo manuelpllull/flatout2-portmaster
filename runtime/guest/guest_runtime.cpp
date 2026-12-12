@@ -166,9 +166,9 @@ std::atomic<uint64_t> statMachineLocks{0},statMachineWaits{0},statSyncWaits{0},s
 extern "C" void nfsWaitAdd(int kind,uint64_t ns);
 extern "C" bool nfsIsGameThread();
 extern "C" void nfsCsWait(uint32_t address,uint64_t ns);
-// NFSU2's effect-state capture (src/runtime/fx_cache.c) is not part of this build.
+// NFSU2's effect-state capture (src/runtime/fx_cache.c) is not part of this build; FO2_FX_STATS uses the hook to
+// count the device calls the effect methods make (nfs_fx_capture, with the effect code below).
 extern "C" int nfs_fx_cap_depth = 0;
-extern "C" void nfs_fx_capture(uint32_t, const uint32_t*, uint32_t, int) {}
 class MachineMutex {
     std::mutex m_;
     std::condition_variable cv_;
@@ -539,9 +539,10 @@ extern "C" int nfs_fx_cap_depth;
 extern "C" void nfs_fx_capture(uint32_t token,const uint32_t* args,uint32_t count,int deferred);
 void guestFrameLog();void guestFramePresented();   // guest_kernel.inc
 extern "C" void fo2Autosteer();   // FO2_AUTOSTEER (tests), below (C name: this is inside a namespace)
+extern "C" void fo2FxStatsFrame();   // FO2_FX_STATS (diagnostics), below
 void d3dDispatch(){uint32_t args[32];std::memcpy(args,ptr(g_esp+4,48),48);uint32_t count=0;uint32_t token=d3dToken;
     // Every Present lands here (d3dDispatchFromCallVa too): the game clock's frame boundary (guest_kernel.inc).
-    if(token==0x7e002110u){guestFrameLog();guestFramePresented();fo2Autosteer();}
+    if(token==0x7e002110u){guestFrameLog();guestFramePresented();fo2Autosteer();fo2FxStatsFrame();}
     if(__builtin_expect(nfs_fx_cap_depth!=0,0))nfs_fx_capture(token,nullptr,0,0);  // effect state memo: not replayable
     // Fast path: a queued (or filtered) call other than Present returns straight away.
     if(parallelGuest&&token!=0x7e002110u){uint32_t result;
@@ -1125,6 +1126,267 @@ extern "C" uint64_t nfsQpcNow(){return qpcRead();}
 extern "C" const recomp_dispatch_entry_t d3dx_recomp_dispatch_table[];
 extern "C" const uint32_t d3dx_recomp_dispatch_count;
 #endif
+// The game's calls into the d3dx9 effect interface (ID3DXEffect: the 79 methods of its vtable in d3dx9_30.dll,
+// md5 e4158626). The game reaches these methods only through the vtable, so their dispatch entries are wrapped (no
+// lift change) when either switch is on:
+// FO2_FX_STATS=1 (diagnostics): per frame, count, inclusive time, how many Set* calls pass the value the parameter
+//   already holds, and the device calls made inside Begin, BeginPass, EndPass and End. [FO2 FX] every 300 frames.
+// FO2_FX_CACHE (pass cache): BeginPass runs d3dx's state engine for every pass (~16 us each on the R36S, ~109 a race
+//   frame). What a pass sends to the device depends on the effect, its technique and pass, the Begin flags and the
+//   parameter values the game set through the Set* methods, which the wrappers follow. The device calls of a real
+//   BeginPass are captured (nfsCapBegin) and kept per key; later BeginPasses with the same key replay them and make
+//   only the changes to the effect object that EndPass and End rely on (emulateBeginPass). A pass that makes a
+//   synchronous call is never replayed. Every 32nd use of an entry runs the real BeginPass and compares; a difference
+//   retires the key for good. 1 or unset = cache, 2 = check only (always the real BeginPass, compared with the
+//   last recording of its key), 0 = off. R36S, 3+3 autosteer races: 97% of passes replayed, none different, ~0.5 ms
+//   less game thread per frame at equal draws. [FO2 FXCACHE] every 300 frames.
+namespace fxstats {
+constexpr int N=79;
+constexpr uint32_t kVa[N]={0xafaa44,0xafaa2d,0xafb28e,0xafbbeb,0xaff164,0xafbc36,0xafe4c5,0xb0a1de,0xafe741,0xafe7cd,
+    0xafe7eb,0xafd2d1,0xafb74e,0xafb77c,0xafb824,0xafb85b,0xb05250,0xb05250,0xafc324,0xafe22d,0xb082ed,0xb083a5,0xb06508,
+    0xaffbf4,0xb06637,0xaffc8b,0xb06357,0xaff9fd,0xb069b9,0xafff6f,0xb070fd,0xb004e6,0xb06d3d,0xb0023e,0xb05d75,0xaff8a5,
+    0xb05715,0xaff772,0xb05bee,0xb032b7,0xb058d2,0xb03127,0xb05999,0xb0318b,0xb05cad,0xb03304,0xb05a60,0xb031ef,0xb05b27,
+    0xb03253,0xb05fff,0xb03351,0xb060ba,0xb033ee,0xb061bd,0xb0628a,0xaff713,0xafbb83,0xb0056c,0xb005b4,0xb0b669,0xb0b547,
+    0xafc38a,0xb07bfa,0xb09a4d,0xb098db,0xaff485,0xaff30c,0xafbbb7,0xafb905,0xb0525a,0xb0a206,0xb0a222,0xb0b4f1,0xb0a24b,
+    0xb09f3f,0xb0a736,0xafe99a,0xb05680};
+const char* const kName[N]={"QueryInterface","AddRef","Release","GetDesc","GetParameterDesc","GetTechniqueDesc","GetPassDesc",
+    "GetFunctionDesc","GetParameter","GetParameterByName","GetParameterBySemantic","GetParameterElement","GetTechnique",
+    "GetTechniqueByName","GetPass","GetPassByName","GetFunction","GetFunctionByName","GetAnnotation","GetAnnotationByName",
+    "SetValue","GetValue","SetBool","GetBool","SetBoolArray","GetBoolArray","SetInt","GetInt","SetIntArray","GetIntArray",
+    "SetFloat","GetFloat","SetFloatArray","GetFloatArray","SetVector","GetVector","SetVectorArray","GetVectorArray","SetMatrix",
+    "GetMatrix","SetMatrixArray","GetMatrixArray","SetMatrixPointerArray","GetMatrixPointerArray","SetMatrixTranspose",
+    "GetMatrixTranspose","SetMatrixTransposeArray","GetMatrixTransposeArray","SetMatrixTransposePointerArray",
+    "GetMatrixTransposePointerArray","SetString","GetString","SetTexture","GetTexture","GetPixelShader","GetVertexShader",
+    "SetArrayRange","GetPool","SetTechnique","GetCurrentTechnique","ValidateTechnique","FindNextValidTechnique",
+    "IsParameterUsed","Begin","BeginPass","CommitChanges","EndPass","End","GetDevice","OnLostDevice","OnResetDevice",
+    "SetStateManager","GetStateManager","BeginParameterBlock","EndParameterBlock","ApplyParameterBlock",
+    "DeleteParameterBlock","CloneEffect","SetRawValue"};
+constexpr int kBegin=63,kBeginPass=64,kEndPass=66,kEnd=67;
+recomp_func_t orig[N];
+std::atomic<uint64_t> calls[N],same[N],ticks[N];
+std::mutex lastMutex;
+std::unordered_map<uint64_t,std::vector<uint8_t>> last;   // (effect, handle) -> the value last set
+bool enabled(){static const bool on=[]{const char* e=std::getenv("FO2_FX_STATS");return e&&e[0]=='1';}();return on;}
+int cacheMode(){static const int m=[]{const char* e=std::getenv("FO2_FX_CACHE");return !e||!e[0]?1:(e[0]=='1'||e[0]=='2')?e[0]-'0':0;}();return m;}
+inline uint64_t now(){
+#if defined(__aarch64__)
+    uint64_t v;asm volatile("mrs %0, cntvct_el0":"=r"(v));return v;
+#else
+    return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+#endif
+}
+inline double tickUs(){
+#if defined(__aarch64__)
+    static const double us=[]{uint64_t f;asm volatile("mrs %0, cntfrq_el0":"=r"(f));return 1e6/double(f);}();return us;
+#else
+    return 1e-3;
+#endif
+}
+inline uint64_t mix64(uint64_t x){x^=x>>30;x*=0xBF58476D1CE4E5B9ull;x^=x>>27;x*=0x94D049BB133111EBull;return x^(x>>31);}
+// The Set* value a call passes: where it is in guest memory and how many bytes (0: not compared)
+void valueOf(int i,uint32_t esp,uint32_t& at,uint32_t& bytes){
+    const uint32_t a2=esp+12;at=0;bytes=0;
+    auto rd=[&](uint32_t va){return memory->readable(va,4)?read32(va):0u;};
+    switch(i){
+    case 22:case 26:case 30:case 52:at=a2;bytes=4;break;                          // SetBool, SetInt, SetFloat, SetTexture: by value
+    case 34:at=rd(a2);bytes=16;break;                                             // SetVector
+    case 38:case 44:at=rd(a2);bytes=64;break;                                     // SetMatrix, SetMatrixTranspose
+    case 20:at=rd(a2);bytes=rd(esp+16);break;                                     // SetValue(h, p, bytes)
+    case 24:case 28:case 32:at=rd(a2);bytes=rd(esp+16)*4;break;                   // Set{Bool,Int,Float}Array(h, p, n)
+    case 36:at=rd(a2);bytes=rd(esp+16)*16;break;                                  // SetVectorArray
+    case 40:case 46:at=rd(a2);bytes=rd(esp+16)*64;break;                          // SetMatrix{,Transpose}Array
+    case 58:at=esp+8;bytes=4;break;                                               // SetTechnique(h)
+    default:break;
+    }
+    if(bytes>4096||(bytes&&!memory->readable(at,bytes)))bytes=0;
+}
+// ---- device calls inside Begin / BeginPass / EndPass / End (FO2_FX_STATS) ----
+int inside=-1;   // 0 Begin, 1 BeginPass, 2 EndPass, 3 End (game thread)
+uint64_t devCalls[4][16*128],devSync[4],devTotal[4];
+inline int slotOf(int i){return i==kBegin?0:i==kBeginPass?1:i==kEndPass?2:i==kEnd?3:-1;}
+// ---- pass cache ----
+struct EffectParams {std::unordered_map<uint32_t,uint64_t> term;uint64_t sum=0;};
+std::unordered_map<uint32_t,EffectParams> params;   // effect -> its parameter values, as a sum of per-handle hashes
+std::mutex paramsMutex;   // Set* calls may come from a loading thread
+uint64_t nonce=0;
+struct Key {uint32_t effect,tech,pass,flags;uint64_t values;bool operator==(const Key& o)const{return effect==o.effect&&tech==o.tech&&pass==o.pass&&flags==o.flags&&values==o.values;}};
+struct KeyHash {size_t operator()(const Key& k)const{return size_t(mix64(k.values^(uint64_t(k.effect)<<32)^(uint64_t(k.tech)<<16)^k.pass^(uint64_t(k.flags)<<40)));}};
+struct Entry {void* rec=nullptr;uint32_t uses=0;bool banned=false;};
+std::unordered_map<Key,Entry,KeyHash> entries;
+struct Stats {uint64_t calls,replayed,recorded,verified,mismatched,invalid,ineligible,banned,gone,partial,failed,other;} st{};
+int mismatchLogs=0;
+void noteSet(int i){
+    const uint32_t esp=g_esp,effect=read32(esp+4);
+    std::lock_guard<std::mutex> l(paramsMutex);
+    EffectParams& p=params[effect];
+    uint32_t at,bytes;valueOf(i,esp,at,bytes);
+    const bool known=bytes!=0&&i!=56;
+    if(!known){p.sum+=mix64(++nonce^0x5A5A5A5A00000000ull);return;}   // a change the key cannot describe: a new key
+    const uint32_t handle=i==58?0xFFFFFFFFu:read32(esp+8);
+    const uint8_t* v=static_cast<const uint8_t*>(ptr(at,bytes));
+    uint64_t h=mix64(uint64_t(handle)<<8^uint64_t(i)^uint64_t(bytes)<<40);
+    for(uint32_t o=0;o<bytes;o+=8){uint64_t w=0;std::memcpy(&w,v+o,std::min<uint32_t>(8,bytes-o));h=mix64(h^w);}
+    auto f=p.term.find(handle);
+    if(f!=p.term.end()){p.sum-=f->second;f->second=h;}else p.term.emplace(handle,h);
+    p.sum+=h;
+}
+inline bool changesParameters(int i){
+    switch(i){case 20:case 22:case 24:case 26:case 28:case 30:case 32:case 34:case 36:case 38:case 40:case 42:case 44:case 46:
+        case 48:case 50:case 52:case 56:case 58:case 69:case 70:case 71:case 75:case 78:return true;default:return false;}
+}
+// What d3dx9_30's BeginPass (0x509A4D) leaves in the effect object besides the device calls, for EndPass (0x4FF485),
+// CommitChanges and End: the result, the current pass and its parameter list, the cleared dirty set, the shaders'
+// in-use bits, the pass count and the state manager's current effect, the in-pass flag. The pass's stamp is left as
+// it was: the next real BeginPass then re-evaluates at least what it would have (never less).
+void emulateBeginPass(uint32_t e,uint32_t tech,uint32_t pass){
+    write32(e+0x28,0);
+    const uint32_t passPtr=read32(tech+0x3c)+pass*0x48;
+    write32(e+0xd8,read32(tech+0x90)+read32(e+0xcc)*pass*4);
+    if(const uint32_t n=read32(e+0xcc))std::memset(ptr(read32(e+0x124),n),0,n);
+    write32(e+0x60,passPtr);
+    if(const uint32_t s=read32(passPtr+8))write32(s+0xc,read32(s+0xc)|1);
+    if(const uint32_t s=read32(passPtr+0xc))write32(s+0xc,read32(s+0xc)|1);
+    const uint32_t count=read32(e+0x40);write32(count,read32(count)+1);
+    if(const uint32_t m=read32(e+0x54))write32(m+0xc,e);
+    write32(e+0x134,read32(e+0x134)|0x40);
+}
+}  // namespace fxstats
+extern "C" void nfsCapBegin();
+extern "C" int nfsCapEnd();
+extern "C" void* nfsPassRecTake();
+extern "C" uint64_t nfsPassRecSig(const void*);
+extern "C" uint32_t nfsPassRecCount(const void*);
+extern "C" int nfsPassRecReplay(void*);
+extern "C" void nfsPassRecFree(void*);
+extern "C" void nfsPassRecDiff(const void*,const void*,char*,size_t);
+// The device-call hook (nfs_fx_cap_depth set): count by kind and method while inside an effect method.
+extern "C" void nfs_fx_capture(uint32_t token,const uint32_t*,uint32_t,int deferred){
+    using namespace fxstats;
+    if(inside<0)return;
+    const uint32_t kind=(token-0x7e000000u)/4096,method=((token-0x7e000000u)%4096)/16;
+    if(kind<16&&method<128)++devCalls[inside][kind*128+method];
+    ++devTotal[inside];if(!deferred)++devSync[inside];
+}
+namespace fxstats {
+void beginPass(){
+    const uint32_t esp=g_esp,e=read32(esp+4),pass=read32(esp+8);
+    if(!nfsIsGameThread()){++st.other;orig[kBeginPass]();return;}
+    ++st.calls;
+    const uint32_t flags=read32(e+0x134),mode=read32(e+0x58);
+    uint16_t techIndex;std::memcpy(&techIndex,ptr(e+0x5e,2),2);
+    const uint32_t tech=read32(e+0xc4)+techIndex*0xc4u;
+    // Begun normally, not inside a pass, no pending debug message, a valid pass, no stamp wrap-around due
+    if(mode!=4||(flags&0x41)||pass>=read32(tech+0x38)||read32(read32(e+0x38))>=0x80000000u){++st.ineligible;orig[kBeginPass]();return;}
+    uint64_t values;{std::lock_guard<std::mutex> l(paramsMutex);values=params[e].sum;}
+    const Key k{e,techIndex,pass,flags&0x38u,values};
+    auto it=entries.find(k);
+    Entry* en=it==entries.end()?nullptr:&it->second;
+    if(en&&en->banned){++st.banned;orig[kBeginPass]();return;}
+    if(en&&cacheMode()==1&&((++en->uses)&31)){
+        const int r=nfsPassRecReplay(en->rec);
+        if(r==1){emulateBeginPass(e,tech,pass);g_eax=0;g_esp+=12;++st.replayed;return;}
+        ++(r==0?st.gone:st.partial);
+        nfsPassRecFree(en->rec);entries.erase(it);en=nullptr;
+    }
+    nfsCapBegin();orig[kBeginPass]();const int n=nfsCapEnd();
+    if(g_eax!=0){++st.failed;return;}
+    void* rec=n<0?nullptr:nfsPassRecTake();
+    if(!rec){
+        ++st.invalid;
+        if(cacheMode()==1){if(en){nfsPassRecFree(en->rec);en->rec=nullptr;en->banned=true;}else entries.emplace(k,Entry{nullptr,0,true});}
+        return;
+    }
+    if(!en){
+        if(entries.size()>=8192){for(auto& x:entries)nfsPassRecFree(x.second.rec);entries.clear();}
+        entries.emplace(k,Entry{rec,0,false});++st.recorded;return;
+    }
+    if(nfsPassRecSig(rec)==nfsPassRecSig(en->rec)){++st.verified;nfsPassRecFree(rec);return;}
+    ++st.mismatched;
+    if(mismatchLogs<24){
+        ++mismatchLogs;char buf[256];nfsPassRecDiff(en->rec,rec,buf,sizeof buf);
+        NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"FO2","[FO2 FXCACHE] effect %08x technique %u pass %u differs from its recording: %s",e,techIndex,pass,buf);
+    }
+    if(cacheMode()==1){nfsPassRecFree(en->rec);en->rec=nullptr;en->banned=true;nfsPassRecFree(rec);}
+    else{nfsPassRecFree(en->rec);en->rec=rec;}
+}
+template<int I> inline void run(){
+    if constexpr(I==kBeginPass){if(cacheMode()){beginPass();return;}}
+    orig[I]();
+}
+template<int I> void wrap(){
+    if(changesParameters(I)&&cacheMode())noteSet(I);
+    if(!enabled()){run<I>();return;}
+    const uint32_t esp=g_esp;
+    uint32_t at,bytes;valueOf(I,esp,at,bytes);
+    if(bytes){
+        const uint64_t key=(uint64_t(read32(esp+4))<<32)|(I==58?0u:read32(esp+8));
+        const uint8_t* p=static_cast<const uint8_t*>(ptr(at,bytes));
+        std::lock_guard<std::mutex> l(lastMutex);
+        auto& v=last[key^(uint64_t(I)<<56)];
+        if(v.size()==bytes&&!std::memcmp(v.data(),p,bytes))same[I].fetch_add(1,std::memory_order_relaxed);
+        else v.assign(p,p+bytes);
+    }
+    const int slot=slotOf(I);const bool count=slot>=0&&nfsIsGameThread();
+    const int outer=inside;
+    if(count){inside=slot;++nfs_fx_cap_depth;}
+    const uint64_t t0=now();
+    run<I>();
+    ticks[I].fetch_add(now()-t0,std::memory_order_relaxed);
+    if(count){inside=outer;--nfs_fx_cap_depth;}
+    calls[I].fetch_add(1,std::memory_order_relaxed);
+}
+template<int... I> constexpr std::array<recomp_func_t,N> wrappers(std::integer_sequence<int,I...>){return {{&wrap<I>...}};}
+const std::array<recomp_func_t,N> kWrap=wrappers(std::make_integer_sequence<int,N>{});
+}
+extern "C" void fo2FxStatsFrame(){
+    using namespace fxstats;
+    if(!enabled()&&!cacheMode())return;
+    static uint32_t frames=0;
+    if(++frames%300)return;
+    char buf[256];
+    if(cacheMode()){
+        const Stats s=st;st=Stats{};
+        std::snprintf(buf,sizeof buf,"[FO2 FXCACHE] frame %u, per frame: %.1f BeginPass, %.1f replayed, %.1f recorded, %.1f same, %.2f different, "
+            "%.1f not cacheable, %.1f retired, %.1f ineligible, %.2f gone, %.2f partial, %.2f other thread; %zu entries",
+            frames,s.calls/300.0,s.replayed/300.0,s.recorded/300.0,s.verified/300.0,s.mismatched/300.0,s.invalid/300.0,s.banned/300.0,
+            s.ineligible/300.0,s.gone/300.0,s.partial/300.0,s.other/300.0,entries.size());
+        NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"FO2","%s",buf);
+    }
+    if(!enabled())return;
+    struct Row{double us;double calls;double same;int i;};
+    std::vector<Row> rows;double us=0,n=0;
+    uint64_t methodCalls[4]={};
+    for(int i=0;i<N;++i){
+        const uint64_t c=calls[i].exchange(0),s=same[i].exchange(0),t=ticks[i].exchange(0);
+        if(slotOf(i)>=0)methodCalls[slotOf(i)]=c;
+        if(!c)continue;
+        rows.push_back({t*tickUs()/300,c/300.0,c?100.0*s/c:0,i});us+=t*tickUs()/300;n+=c/300.0;
+    }
+    std::sort(rows.begin(),rows.end(),[](const Row& a,const Row& b){return a.us>b.us;});
+    std::string line;
+    std::snprintf(buf,sizeof buf,"[FO2 FX] frame %u: %.0f effect calls/frame, %.2f ms/frame inclusive:",frames,n,us/1000);line=buf;
+    for(size_t k=0;k<rows.size()&&k<16;++k){
+        std::snprintf(buf,sizeof buf," %s %.1f/f %.0f us%s",kName[rows[k].i],rows[k].calls,rows[k].us,"");line+=buf;
+        if(rows[k].i==20||rows[k].i==22||rows[k].i==24||rows[k].i==26||rows[k].i==28||rows[k].i==30||rows[k].i==32||rows[k].i==34||
+           rows[k].i==36||rows[k].i==38||rows[k].i==40||rows[k].i==44||rows[k].i==46||rows[k].i==52||rows[k].i==58){
+            std::snprintf(buf,sizeof buf," (%.0f%% same)",rows[k].same);line+=buf;}
+        line+=";";
+    }
+    NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"FO2","%s",line.c_str());
+    // device calls per effect call, by kind/method (kind 2 = device)
+    static const char* const slotName[4]={"Begin","BeginPass","EndPass","End"};
+    for(int s=0;s<4;++s){
+        if(!methodCalls[s]){std::memset(devCalls[s],0,sizeof devCalls[s]);devSync[s]=devTotal[s]=0;continue;}
+        std::vector<std::pair<uint64_t,int>> top;
+        for(int j=0;j<16*128;++j)if(devCalls[s][j])top.push_back({devCalls[s][j],j});
+        std::sort(top.rbegin(),top.rend());
+        std::snprintf(buf,sizeof buf,"[FO2 FX] inside %s: %.2f device calls each, %.3f synchronous:",slotName[s],
+            double(devTotal[s])/methodCalls[s],double(devSync[s])/methodCalls[s]);line=buf;
+        for(size_t k=0;k<top.size()&&k<14;++k){std::snprintf(buf,sizeof buf," k%d/m%d %.2f",top[k].second/128,top[k].second%128,double(top[k].first)/methodCalls[s]);line+=buf;}
+        NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"FO2","%s",line.c_str());
+        std::memset(devCalls[s],0,sizeof devCalls[s]);devSync[s]=devTotal[s]=0;
+    }
+}
 namespace {
 // Every indirect call and virtual method resolves its target here, so use an
 // open-addressing table (built once, read-only afterwards) instead of a binary
@@ -1150,6 +1412,15 @@ struct DispatchHash {
 #endif
         uint32_t used=0;for(uint32_t i=0;i<slots;++i)used+=keys[i]!=0;
         if(used>slots/2)throw GuestStop("Dispatch hash over half full: "+std::to_string(used));
+        if(fxstats::enabled()||fxstats::cacheMode()){   // FO2_FX_STATS, FO2_FX_CACHE: the effect methods' entries call through wrappers
+            int wrapped=0;
+            for(int i=0;i<fxstats::N;++i){
+                if(i==17)continue;   // GetFunctionByName shares GetFunction's code (one entry)
+                for(uint32_t s=slot(fxstats::kVa[i]);keys[s];s=(s+1)&(slots-1))
+                    if(keys[s]==fxstats::kVa[i]){fxstats::orig[i]=funcs[s];funcs[s]=fxstats::kWrap[i];++wrapped;break;}
+            }
+            NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"FO2","[FO2 FX] %d of %d effect methods wrapped",wrapped,fxstats::N-1);
+        }
     }
     recomp_func_t find(uint32_t va)const{
         if(!va)return nullptr;
@@ -1604,7 +1875,157 @@ static void* fo2OpenSpyGameId() {
     return nullptr;
 }
 
+// The port's own options, in the game's menus (FO2_PORT_OPTIONS=0 leaves them as they are): "Frame rate limit"
+// (30 / 60 / 90 / 120) at the end of Game options and "Face buttons" (standard / swapped) in Controller options. The
+// Lua added to OptionsMenu.bed (fo2OptionsMenuScript) reports a choice through GetPaletteColor (hook 0x4622DA) with
+// a number no palette index reaches: 4607890 + 0/1 for the buttons, 4607900 + the limit for the frame rate.
+// The limit applies at once and is kept in frame_cap.txt next to the game (it then wins over the launcher's --cap);
+// the buttons are swapped by the host (main.cpp, swap_buttons.txt, the same switch as Select + L1).
+static bool fo2PortOptionsEnabled() {
+    static const bool on = [] { const char* e = std::getenv("FO2_PORT_OPTIONS"); return !e || e[0] != '0'; }();
+    return on;
+}
+constexpr uint32_t portSwapCode = 4607890u, portCapCode = 4607900u;
+static constexpr unsigned kPortCaps[4] = {30, 60, 90, 120};
+// Render scale (options menu): the screen's size and the scale this launch renders at (0: FO2_RENDER set, no entry).
+// A choice is kept in render_scale.txt and applies at the next launch (host/main.cpp chooseResolution).
+static uint32_t fo2NativeW = 0, fo2NativeH = 0;
+static unsigned fo2ScalePct = 0;
+static constexpr unsigned kPortScales[4] = {100, 90, 75, 50};
+constexpr uint32_t portScaleCode = 4608000u;   // + percent
+extern "C" void fo2SetNativeSize(uint32_t width, uint32_t height, unsigned percent) { fo2NativeW = width; fo2NativeH = height; fo2ScalePct = percent; }
+static void (*fo2FaceSwapSet)(int) = nullptr;
+static int (*fo2FaceSwapGet)() = nullptr;
+extern "C" void fo2SetFaceSwapHandlers(void (*set)(int), int (*get)()) { fo2FaceSwapSet = set; fo2FaceSwapGet = get; }
+
+static bool fo2PortSetting() {
+    const uint32_t code = g_eax;
+    if (code == portSwapCode || code == portSwapCode + 1) {
+        if (fo2FaceSwapSet) fo2FaceSwapSet(int(code - portSwapCode));
+        g_eax = 34;   // a valid palette index for the unused return value
+        return true;
+    }
+    for (unsigned pct : kPortScales) {
+        if (code != portScaleCode + pct) continue;
+        if (FILE* f = std::fopen("render_scale.txt", "w")) { std::fprintf(f, "%u\n", pct); std::fclose(f); }
+        NFS_RUNTIME_LOG(ANDROID_LOG_INFO, "NFSU2", "[FO2] render scale %u%% from the next launch (options menu)", pct);
+        g_eax = 34;
+        return true;
+    }
+    for (unsigned fps : kPortCaps) {
+        if (code != portCapCode + fps) continue;
+        setGuestFrameLimit(fps);
+        if (FILE* f = std::fopen("frame_cap.txt", "w")) { std::fprintf(f, "%u\n", fps); std::fclose(f); }
+        NFS_RUNTIME_LOG(ANDROID_LOG_INFO, "NFSU2", "[FO2] frame rate limit %u FPS (options menu)", fps);
+        g_eax = 34;
+        return true;
+    }
+    return false;
+}
+
+// Lua added at the end of OptionsMenu.bed: runs in that chunk, so it sees the file's locals (the option tables,
+// TYPE_VALUE). The two items have no Settings entry: their value lives here, set from the runtime's current state.
+static std::string fo2OptionsMenuScript() {
+    const unsigned cap = frameLimit.load(std::memory_order_relaxed);
+    unsigned capIndex = 1;   // 60, also for "uncapped" and other values until the player picks one
+    for (unsigned i = 0; i < 4; ++i) if (kPortCaps[i] == cap) capIndex = i;
+    const int swap = fo2FaceSwapGet ? fo2FaceSwapGet() : 0;
+    char head[512];
+    int n = std::snprintf(head, sizeof head, "\nlocal portCap, portSwap = %u, %d\n", capIndex, swap ? 1 : 0);
+    // render scale: the entry's values name the size each gives (nil: no entry, the size was set with FO2_RENDER)
+    if (fo2ScalePct && fo2NativeW && fo2NativeH) {
+        unsigned scaleIndex = 0;
+        for (unsigned i = 0; i < 4; ++i) if (kPortScales[i] == fo2ScalePct) scaleIndex = i;
+        n += std::snprintf(head + n, sizeof head - n, "local portScale, portScales = %u, {", scaleIndex);
+        for (unsigned pct : kPortScales)
+            n += std::snprintf(head + n, sizeof head - n, " { %u, \"%u%%  %ux%u\" },", pct, pct,
+                               std::max(320u, (fo2NativeW * pct / 100) & ~1u), std::max(240u, (fo2NativeH * pct / 100) & ~1u));
+        n += std::snprintf(head + n, sizeof head - n, " }\n");
+    } else {
+        n += std::snprintf(head + n, sizeof head - n, "local portScale, portScales = 0, nil\n");
+    }
+    return head + std::string(R"lua(if PC and menu_options and options_game_pc and options_controller then
+  local W = ConvertToWString
+  local caps = { 30, 60, 90, 120 }
+  local capItem = { title=W("FRAME RATE LIMIT"), type=TYPE_VALUE, category="", setting="",
+    data = { W("30 FPS"), W("60 FPS"), W("90 FPS"), W("120 FPS") } }
+  local swapItem = { title=W("FACE BUTTONS"), type=TYPE_VALUE, category="", setting="",
+    data = { W("Standard"), W("Swapped (A/B, X/Y)") } }
+  table.insert(options_game_pc, 7, capItem)
+  local scaleItem
+  if portScales then
+    local names = {}
+    for i, s in ipairs(portScales) do names[i] = W(s[2]) end
+    scaleItem = { title=W("RENDER SCALE (RESTART)"), type=TYPE_VALUE, category="", setting="", data = names }
+    table.insert(options_game_pc, 7, scaleItem)
+  end
+  table.insert(options_controller, swapItem)
+  local function bind(item, get, set)
+    local o = item.frame and item.frame.value
+    if not o then return end
+    o.getValue = function(self) return get() end
+    o.setValue = function(self, value) set(value) end
+    o:setTitle()
+  end
+  local init = menu_options.init
+  function menu_options.init(self)
+    init(self)
+    bind(capItem, function() return portCap end, function(v) portCap = v; GetPaletteColor(4607900 + caps[v + 1]) end)
+    bind(swapItem, function() return portSwap end, function(v) portSwap = v; GetPaletteColor(4607890 + v) end)
+    if scaleItem then
+      bind(scaleItem, function() return portScale end, function(v) portScale = v; GetPaletteColor(4608000 + portScales[v + 1][1]) end)
+    end
+  end
+end
+)lua");
+}
+
+// Lua added at the end of main.bed: the PC release labels its menus with keyboard keys (Enter, Esc, Delete). They are
+// drawn with the letters printed on the console's buttons instead, from the game's own control_keys.tga (loaded on
+// every platform). The buttons do the same thing on every console, by position (bottom confirms, right goes back,
+// left is the menus' extra action, R1 launches the driver: host/sdl_gamepad.h); only their letters differ.
+// FO2_BUTTON_LABELS: nintendo (default: most handhelds PortMaster runs on, the R36S, RG351, RG34XX: bottom B, right A,
+// left Y, top X), xbox (bottom A, right B, left X, top Y), playstation (cross, circle, square), keys (the PC's keys).
+// The help bar takes the engine's button ids (BUTTON_OK... set here, read when a menu calls GUI:SetHelpButtons);
+// message boxes and lobbies take the images by name (enter_btn...), loaded again from the chosen glyphs.
+static std::string fo2ButtonLabels() {
+    const char* e = std::getenv("FO2_BUTTON_LABELS");
+    const std::string v = e && *e ? e : "nintendo";
+    return v == "xbox" || v == "playstation" || v == "keys" ? v : "nintendo";
+}
+static std::string fo2MainScript() {
+    // main.bed ends with main(), which reads the menus and their images: this runs after it.
+    const std::string labels = fo2ButtonLabels();
+    // confirm (bottom), back (right), extra (left): engine ids and image names
+    const char* ids[3]; const char* glyphs[3];
+    if (labels == "xbox") { ids[0] = "BUTTON_XBOX_A"; ids[1] = "BUTTON_XBOX_B"; ids[2] = "BUTTON_XBOX_X"; glyphs[0] = "xbox_a"; glyphs[1] = "xbox_b"; glyphs[2] = "xbox_x"; }
+    else if (labels == "playstation") { ids[0] = "BUTTON_PS2_CROSS"; ids[1] = "BUTTON_PS2_CIRCLE"; ids[2] = "BUTTON_PS2_SQUARE"; glyphs[0] = "ps2_cross"; glyphs[1] = "ps2_circle"; glyphs[2] = "ps2_square"; }
+    else { ids[0] = "BUTTON_XBOX_B"; ids[1] = "BUTTON_XBOX_A"; ids[2] = "BUTTON_XBOX_Y"; glyphs[0] = "xbox_b"; glyphs[1] = "xbox_a"; glyphs[2] = "xbox_y"; }
+    char text[1400];
+    std::snprintf(text, sizeof text, R"lua(
+if PC and %s and %s and %s then
+  BUTTON_OK = %s
+  BUTTON_BACK = %s
+  BUTTON_EXTRA = %s
+  BUTTON_INFO = %s
+end
+if PC and type(control_keys) == "table" and control_keys.%s and CreateSubImages and LoadResources then
+  pcall(function()
+    local k = control_keys
+    LoadResources(CreateSubImages("control_keys.tga", { enter_btn = k.%s, esc_btn = k.%s,
+      delete_btn = k.%s, ragdoll_btn = k.ps2_r1 }, control_keys_size))
+  end)
+end
+)lua", ids[0], ids[1], ids[2], ids[0], ids[1], ids[2], ids[2], glyphs[0], glyphs[0], glyphs[1], glyphs[2]);
+    return text;
+}
+static bool fo2PadGlyphsEnabled() {
+    static const bool on = fo2ButtonLabels() != "keys";
+    return on;
+}
+
 static void fo2SelectOpenSpyCatalog() {
+    if (fo2PortSetting()) return;
     if (g_eax != openSpySelectPC && g_eax != openSpySelectZoom) return;
     const char* selected = g_eax == openSpySelectPC ? openSpyPC : openSpyZoom;
     if (void* id = fo2OpenSpyGameId()) {
@@ -1682,11 +2103,30 @@ static void fo2MultiplayerMenuScriptRead() {
         const uint32_t file = read32(buffer - 4);
         if (buffer != scriptBuffer || file != scriptFile) remaining = {};
         const std::string_view chunk(static_cast<const char*>(ptr(buffer, count)), count);
+        // FO2_SCRIPT_TRACE=1: the name in each script's header as it is read
+        static const bool trace = [] { const char* e = std::getenv("FO2_SCRIPT_TRACE"); return e && e[0] == '1'; }();
+        if (trace && buffer != scriptBuffer) {
+            const size_t at = chunk.find("--// ");
+            if (at != std::string_view::npos)
+                NFS_RUNTIME_LOG(ANDROID_LOG_INFO, "NFSU2", "[FO2 SCRIPT] %.*s", int(std::min<size_t>(40, chunk.size() - at)), chunk.data() + at);
+        }
+        // The scripts that get an addition, recognised by the name in their header.
+        const std::string* script = nullptr;
         if (chunk.find("--// MultiplayerMenu.bed") != std::string_view::npos && fo2OpenSpyGameId()) {
-            static const std::string script = fo2MultiplayerMenuScript();
+            static const std::string multiplayer = fo2MultiplayerMenuScript();
+            script = &multiplayer;
+        } else if (chunk.find("--// OptionsMenu.bed\r") != std::string_view::npos && fo2PortOptionsEnabled()) {
+            static const std::string options = fo2OptionsMenuScript();
+            script = &options;
+        } else if (chunk.find("--// main.bed\r") != std::string_view::npos && fo2PadGlyphsEnabled()) {
+            static const std::string mainScript = fo2MainScript();
+            script = &mainScript;
+        }
+        if (script) {
+            NFS_RUNTIME_LOG(ANDROID_LOG_INFO, "NFSU2", "[FO2] %zu bytes of Lua added to a menu script", script->size());
             scriptBuffer = buffer;
             scriptFile = file;
-            remaining = script;
+            remaining = *script;
         }
         return;
     }
@@ -1723,6 +2163,31 @@ static void fo2EngineSoundGuard(){
         else wf(o+at,0.0f);
     }
 }
+// Widescreen, 3D (FO2_WIDESCREEN=0 off). FlatOut 2 gives every camera a horizontal field of view and makes the view's
+// height 3/4 of its width (0x551970 (fov, h/w, near, far): h/w from the video object's aspect pair at 0x69BE18 /
+// 0x69BE1C, 4 and 3). On a render size of another shape that 4:3 view was stretched. Before the function returns
+// (0x5519B0, eax = the frustum: left/right at +0, +4, bottom/top at +8, +0xC, as near-plane extents) left and right
+// are scaled by h/w x the render's width/height: the same height of view, more of the scene at the sides (hor+). The
+// culling uses this frustum too; the screen's projection gets the same shape in the GLES layer (d3d9_gles.cpp,
+// wideScale). On a narrower render size (1:1) the top and bottom are moved out instead. 4:3 is left as it was.
+static bool fo2WidescreenEnabled(){
+    static const bool on=[]{const char* e=std::getenv("FO2_WIDESCREEN");return !e||e[0]!='0';}();
+    return on;
+}
+static void fo2WidenFrustum(){
+    if(!fo2WidescreenEnabled())return;
+    const uint32_t w=renderWidth.load(std::memory_order_relaxed),h=renderHeight.load(std::memory_order_relaxed);
+    if(!w||!h)return;
+    const auto rf=[](uint32_t va){uint32_t raw=read32(va);float v;std::memcpy(&v,&raw,4);return v;};
+    const auto wf=[](uint32_t va,float v){uint32_t raw;std::memcpy(&raw,&v,4);write32(va,raw);};
+    const float k=rf(g_esp+8)*float(w)/float(h);
+    static bool logged=false;
+    if(!logged){logged=true;NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"NFSU2","[FO2] widescreen %ux%u: frustum x%g",w,h,double(k));}
+    if(!(k>0.2f&&k<5.f)||std::fabs(k-1.f)<1e-3f)return;
+    const uint32_t f=g_eax;
+    if(k>1.f){wf(f,rf(f)*k);wf(f+4,rf(f+4)*k);}            // wider: more at the sides
+    else{wf(f+8,rf(f+8)/k);wf(f+0xC,rf(f+0xC)/k);}         // narrower (1:1): more above and below
+}
 extern "C" void recomp_hook(uint32_t va){
     if(va==0x0056C850u){
         lastRacePhysics.store(std::chrono::steady_clock::now().time_since_epoch().count(),std::memory_order_relaxed);physicsSteps.fetch_add(1,std::memory_order_relaxed);physicsStepsAll.fetch_add(1,std::memory_order_relaxed);
@@ -1745,6 +2210,7 @@ extern "C" void recomp_hook(uint32_t va){
         if(!(e?e[0]=='1':fo2_video_available()!=0))write32(0x8DA61Cu,0);
     }
     else if(va==0x0041A7F0u)fo2EngineSoundGuard();
+    else if(va==0x005519B0u)fo2WidenFrustum();
     else if(va==0x004C8320u)fo2_video_close(g_esi);   // the player (esi) closes its streams
     else if(va==0x00524276u)fo2CameraScriptRead();
     else if(va==0x00524294u)fo2MultiplayerMenuScriptRead();
@@ -1813,6 +2279,7 @@ bool fo2InRace(){
     const bool stepping=last&&std::chrono::steady_clock::now().time_since_epoch().count()-last<int64_t(std::chrono::nanoseconds(std::chrono::milliseconds(300)).count());
     return stepping&&!fo2PauseMenuOpen();
 }
+extern "C" int fo2InRaceC(){return fo2InRace()?1:0;}   // for the D3D9 layer (d3d9_gles.cpp decideWide)
 void setGuestPad(const float axes[6],uint32_t buttons,int hatX,int hatY){
     std::lock_guard<std::mutex> lock(inputMutex);
     for(unsigned i=0;i<6;++i)inputPad.axis[i]=std::max(-1.f,std::min(1.f,axes[i]));

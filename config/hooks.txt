@@ -13,6 +13,7 @@
 0x00502185 GameSpy instance creation: restore the data checksum after both buffers are allocated
 0x0061AB73 FSOUND_3D_SetAttributes: a new sound takes its distance gain at once, not at the next FSOUND_Update (FO2_FMOD_STARTGAIN)
 0x0041A7F0 a car's engine sound update (eax = its state, [esp+4] = ms since the last one): bad time steps and non-finite state are repaired (FO2_ENGINE_GUARD)
+0x005519B0 the perspective setup (0x551970, the only one: every camera) before it returns: its left/right are widened to the render size's shape (widescreen, hor+)
 # Sound investigation: the FMOD entries the game's sound layer calls most (FO2_FMOD_TRACE=1 logs their arguments).
 # Uncomment to trace them (each costs a register sync per call and takes the function out of the x87 window).
 # 0x0061598D  0x00615B77  0x0061C325  0x00615830  0x006154FD  0x00616483  0x00615B31  0x0061BF24  0x0061AB73  0x006155A8

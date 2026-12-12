@@ -191,6 +191,16 @@ static void toggleSwapAbxy() {
     if (FILE* f = std::fopen(kSwapFile, "w")) { std::fputc(swapAbxy() ? '1' : '0', f); std::fclose(f); }
     std::printf("[NFSU2] Buttons A/B and X/Y %s\n", swapAbxy() ? "swapped" : "as mapped");
 }
+// The game's Controller options set the same switch ("Face buttons", guest_runtime.cpp): the request comes from the
+// game thread and is applied here, on the thread that owns the pad state.
+static std::atomic<int> g_swapRequest{-1};
+extern "C" void fo2SetFaceSwapHandlers(void (*set)(int), int (*get)());
+static void requestSwapAbxy(int on) { g_swapRequest.store(on ? 1 : 0); }
+static int currentSwapAbxy() { return swapAbxy() ? 1 : 0; }
+static void applySwapRequest() {
+    const int want = g_swapRequest.exchange(-1);
+    if (want >= 0 && (want == 1) != swapAbxy()) toggleSwapAbxy();
+}
 // Returns true when the button belongs to the Select gate or a Select combo.
 static bool selectHandleButton(uint8_t button, bool down) {
     const auto now = std::chrono::steady_clock::now();
@@ -385,6 +395,7 @@ static bool parseSize(const char* text, uint32_t& w, uint32_t& h) {
 //   4:3 or wider (widescreen FOV and HUD), 4:3 with bars on narrower screens (e.g. 1:1). NFSU2_ASPECT=4:3:
 //   always 4:3 (pillarbox on wide screens). NFSU2_RENDER_SCALE=0.5..1 renders below the panel resolution
 //   (scaled up; saves GPU time on big panels). NFSU2_RENDER=WxH sets the render size directly.
+extern "C" void fo2SetNativeSize(uint32_t width, uint32_t height, unsigned percent);   // guest_runtime.cpp (options menu)
 static void chooseResolution(R36SHostConfig& config) {
     uint32_t sw = R36S_SCREEN_WIDTH, sh = R36S_SCREEN_HEIGHT;
     SDL_DisplayMode mode{};
@@ -398,27 +409,59 @@ static void chooseResolution(R36SHostConfig& config) {
     const char* rotEnv = std::getenv("NFSU2_ROTATE");
     config.rotation = rotEnv ? static_cast<uint32_t>(std::atoi(rotEnv)) : (sh > sw ? 90u : 0u);
     if (config.rotation != 90 && config.rotation != 270) config.rotation = 0;
-    // The screen as the player holds it.
-    // FlatOut 2 renders at any mode the adapter lists: the panel's own 720x480 by default, so nothing is
-    // scaled. FO2_RENDER=WxH changes it (e.g. 640x480 for a 4:3 picture with bars).
-    uint32_t rw = 720, rh = 480;
-    parseSize(std::getenv("FO2_RENDER"), rw, rh);
+    // The render size: the screen's own (as the player holds it), times the render scale chosen in the game's options
+    // (render_scale.txt, written by guest_runtime.cpp: 100, 90, 75 or 50 percent; FO2_RENDER_SCALE before a choice
+    // is made). FO2_RENDER=WxH sets it directly.
+    const bool turned = config.rotation == 90 || config.rotation == 270;
+    const uint32_t lw = turned ? sh : sw, lh = turned ? sw : sh;
+    unsigned pct = 100;
+    if (const char* e = std::getenv("FO2_RENDER_SCALE")) pct = static_cast<unsigned>(std::atoi(e));
+    if (FILE* f = std::fopen("render_scale.txt", "r")) { unsigned v = 0; if (std::fscanf(f, "%u", &v) == 1) pct = v; std::fclose(f); }
+    if (pct < 25 || pct > 100) pct = 100;
+    uint32_t rw = std::max(320u, (lw * pct / 100) & ~1u), rh = std::max(240u, (lh * pct / 100) & ~1u);
+    const bool given = parseSize(std::getenv("FO2_RENDER"), rw, rh);
+    std::printf("[NFSU2] Screen %ux%u, render %ux%u (%s)\n", lw, lh, rw, rh, given ? "FO2_RENDER" : (std::to_string(pct) + "%").c_str());
+    fo2SetNativeSize(lw, lh, given ? 0 : pct);
+    // FlatOut 2 lays out its 3D and its 2D (HUD, menus) for 4:3 and stretches them to the render size. The widescreen
+    // correction (FO2_WIDESCREEN, d3d9_gles.cpp wideScale and guest_runtime.cpp fo2WidenFrustum) keeps every shape
+    // right. With it off (FO2_WIDESCREEN=0) the render size is kept 4:3 instead (from its height; from the width if
+    // that is the smaller side) and shown with black bars; FO2_STRETCH=1 then keeps another shape, stretched.
+    const char* ws = std::getenv("FO2_WIDESCREEN");
+    const bool wideOff = ws && ws[0] == '0';
+    if (const char* st = std::getenv("FO2_STRETCH"); wideOff && !(st && st[0] == '1') && rw * 3 != rh * 4) {
+        uint32_t w = (rh * 4 / 3 + 1) & ~1u, h = rh;
+        if (w > rw && rw >= 320) { h = (rw * 3 / 4) & ~1u; w = (h * 4 / 3 + 1) & ~1u; }
+        if (w < 320 || h < 240) { w = 320; h = 240; }
+        std::printf("[NFSU2] Render size %ux%u is not 4:3: %ux%u, with black bars (FO2_STRETCH=1 keeps it stretched)\n", rw, rh, w, h);
+        rw = w; rh = h;
+    }
     config.targetWidth = rw; config.targetHeight = rh;
     config.widescreen = false;   // NFSU2's widescreen fix does not apply to this game
+    // Savegame/device.cfg keeps the display mode (width, height, bits at bytes 120 / 124 / 128). At boot the game looks
+    // for it among the adapter's modes, which offer only the render size: any other size ran the game's
+    // auto-configuration again (highest details, 0x450AA0). It is set to the render size before the game starts.
+    const std::string cfg = config.gameDir + "/Savegame/device.cfg";
+    if (FILE* f = std::fopen(cfg.c_str(), "r+b")) {
+        std::fseek(f, 0, SEEK_END);
+        if (std::ftell(f) >= 132) {
+            const uint32_t mode[3] = {rw, rh, 32};
+            std::fseek(f, 120, SEEK_SET);
+            std::fwrite(mode, 4, 3, f);
+        }
+        std::fclose(f);
+    }
 }
 
 extern "C" void nfsInstallCrashHandler();   // guest_runtime.cpp
 extern "C" void d3d9AddNotice(const char* text, uint32_t rgba, int seconds);   // d3d9_gles.cpp
 int main(int argc, char** argv) {
-    // The port's version: "--version" prints it (the launcher's update check), and the game shows it for its first
-    // seconds, with the update the launcher found (FO2_UPDATE_AVAILABLE=<tag>). FO2_PORT_VERSION_TEST replaces it (tests).
+    // The port's version: "--version" prints it, and the game shows it for its first seconds. FO2_PORT_VERSION_TEST
+    // replaces it (tests). PortMaster handles updates: the port does not look for them itself.
     const char* versionTest = std::getenv("FO2_PORT_VERSION_TEST");
     const std::string version = versionTest && *versionTest ? versionTest : FO2_PORT_VERSION;
     if (argc > 1 && std::string(argv[1]) == "--version") { std::printf("%s\n", version.c_str()); return 0; }
     std::printf("[NFSU2] FlatOut 2 ARM64 port v%s\n", version.c_str());
     d3d9AddNotice(("FlatOut 2 ARM64 port v" + version).c_str(), 0xE8E8E8FFu, 10);
-    if (const char* update = std::getenv("FO2_UPDATE_AVAILABLE"); update && *update)
-        d3d9AddNotice((std::string("Update available: ") + update + " - github.com/badcats72/flatout2-portmaster/releases").c_str(), 0x70F070FFu, 15);
     // Line-buffered logs: the launcher pipes them to log.txt, and a hang must not swallow the last lines.
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     std::setvbuf(stderr, nullptr, _IOLBF, 0);
@@ -436,6 +479,15 @@ int main(int argc, char** argv) {
         else if (arg.rfind("--cap=", 0) == 0) config.frameLimit = static_cast<uint32_t>(std::atoi(arg.c_str() + 6));
         else if (arg == "--auto-advance") config.autoAdvance = true;
         else if (arg.rfind("--lang=", 0) == 0) config.language = arg.substr(7);
+    }
+    // The frame rate limit chosen in the game's options (frame_cap.txt, written by guest_runtime.cpp) wins over --cap.
+    if (FILE* f = std::fopen("frame_cap.txt", "r")) {
+        unsigned fps = 0;
+        if (std::fscanf(f, "%u", &fps) == 1 && (fps == 30 || fps == 60 || fps == 90 || fps == 120)) {
+            std::printf("[NFSU2] Frame rate limit %u FPS from the options menu (frame_cap.txt)\n", fps);
+            config.frameLimit = fps;
+        }
+        std::fclose(f);
     }
 
     std::signal(SIGTERM, signalHandler);
@@ -572,6 +624,7 @@ int main(int argc, char** argv) {
 
     if (std::getenv("NFSU2_VKBD_SHOW")) vkbd::state().visible = true;  // smoke tests: show the overlay
 
+    fo2SetFaceSwapHandlers(requestSwapAbxy, currentSwapAbxy);
     std::printf("[NFSU2] Launching guest executable: %s\n", exePath.c_str());
     g_guestWorker.start(exePath);
 
@@ -588,6 +641,7 @@ int main(int argc, char** argv) {
             break;
         }
         auto frameStart = std::chrono::steady_clock::now();
+        applySwapRequest();
 
         // NFSU2_KEY_SCRIPT="start;frame:key[:frames],..." (smoke tests): from frame `start` on, the automatic menu
         // navigation stops and only these key taps reach the game (key: enter esc up down left right space tab,
@@ -786,6 +840,10 @@ int main(int argc, char** argv) {
 
                 case SDL_CONTROLLERDEVICEADDED:
                     if (!controller) controller = openPad(event.cdevice.which);
+                    // FO2_PAD_ALL=1 (tests): every pad's buttons count, not only the first one's (a virtual pad that
+                    // presses buttons for a test script, beside the console's own)
+                    else if (static const bool all = [] { const char* e = std::getenv("FO2_PAD_ALL"); return e && e[0] == '1'; }(); all)
+                        openPad(event.cdevice.which);
                     break;
 
                 case SDL_CONTROLLERDEVICEREMOVED:
@@ -804,6 +862,9 @@ int main(int argc, char** argv) {
                     break;
 
                 case SDL_CONTROLLERAXISMOTION:
+                    if (static const bool trace = std::getenv("FO2_PAD_TRACE") != nullptr; trace &&
+                        (event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT))
+                        std::printf("[NFSU2 PAD] trigger %d = %d\n", event.caxis.axis, event.caxis.value);
                     if (vkbdHandleAxis(event.caxis.axis, normalizeAxis(event.caxis.value))) break;
                     g_gamepad.axis(event.caxis.axis, event.caxis.value, fo2InRace(), padSetKey);
                     publishGamepad();

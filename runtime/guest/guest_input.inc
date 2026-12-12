@@ -53,7 +53,11 @@ const PadObject padObjects[]={
     {0xa36d02f0u,52,0x0004u|(4u<<8),0,"Button 4"},{0xa36d02f0u,53,0x0004u|(5u<<8),0,"Button 5"},
     {0xa36d02f0u,54,0x0004u|(6u<<8),0,"Button 6"},{0xa36d02f0u,55,0x0004u|(7u<<8),0,"Button 7"},
     {0xa36d02f0u,56,0x0004u|(8u<<8),0,"Button 8"},{0xa36d02f0u,57,0x0004u|(9u<<8),0,"Button 9"},
+    // L2 and R2 also as buttons 10 and 11 (as well as the Z axis): the game's Controls menu binds only buttons and
+    // sticks, and the PlayStation 2 layout puts the player list on L2 (host/sdl_gamepad.h, port/pad).
+    {0xa36d02f0u,58,0x0004u|(10u<<8),0,"Button 10"},{0xa36d02f0u,59,0x0004u|(11u<<8),0,"Button 11"},
 };
+constexpr uint32_t padButtonCount=12;
 // The value DirectInput would report for a resolved format item (type: class
 // in the low byte, our object index in bits 8..23, 0xffff = not on this pad).
 uint32_t padItemValue(const InputObject& object,const InputFormatObject& item){
@@ -73,7 +77,7 @@ uint32_t padItemValue(const InputObject& object,const InputFormatObject& item){
         return angles[inputPad.hatY+1][inputPad.hatX+1];
     }
     const uint32_t buttons=inputPad.buttons|(autoSteerActive.load(std::memory_order_relaxed)?autoSteerButtons.load(std::memory_order_relaxed):0u);
-    return index<10&&(buttons>>index&1)?0x80u:0u;
+    return index<padButtonCount&&(buttons>>index&1)?0x80u:0u;
 }
 std::map<uint32_t,InputObject> inputObjects;
 std::map<uint32_t,uint32_t> inputMethodCalls;
@@ -106,7 +110,19 @@ void inputDeviceInstance(uint32_t address,uint32_t kind,uint32_t bytes){
     std::memcpy(ptr(address+40,std::strlen(name)+1),name,std::strlen(name)+1);
     std::memcpy(ptr(address+300,std::strlen(name)+1),name,std::strlen(name)+1);
 }
+// The game's controller choice (Settings.Control.Controller at 0x8D7BE4, 1 = gamepad; ControllerGuid parsed into the
+// 16 bytes [0x69C2D0] points to) comes from Savegame/options.cfg, where the launcher sets it. On a fresh install that
+// file does not exist yet: the first session ran on the keyboard and the d-pad, which drives the stick axis in a race,
+// did not steer. Set here before the game opens its devices; FO2_DIRECTINPUT_PAD=0 keeps the keyboard.
+void fo2SelectGamepad(){
+    static const bool off=[]{const char* e=std::getenv("FO2_DIRECTINPUT_PAD");return e&&e[0]=='0';}();
+    if(off||!memory->writable(0x8D7BE4,4))return;
+    const uint32_t was=read32(0x8D7BE4);write32(0x8D7BE4,1);
+    const uint32_t guid=read32(0x69C2D0);if(was!=1&&guid&&memory->writable(guid,16))std::memcpy(ptr(guid,16),padProductGuid.data(),16);
+    if(was!=1)NFS_RUNTIME_LOG(ANDROID_LOG_INFO,"NFSU2","Controller setting was %u: gamepad selected (no options.cfg yet?)",was);
+}
 void directInputCreate(){
+    fo2SelectGamepad();
     uint32_t output=arg(3);if(!output){ret(0x80004003,5);return;}write32(output,0);
     if(arg(4)){ret(0x80040110,5);return;}
     if(arg(1)!=0x800){ret(diInvalid,5);return;}
@@ -152,7 +168,7 @@ bool joystickMethod(InputObject& object,uint32_t self,uint32_t method){
     switch(method){
     case 3:{uint32_t output=arg(1);if(!output||read32(output)!=44){ret(diInvalid,2);return true;}
         std::memset(ptr(output+4,40),0,40);write32(output+4,1);write32(output+8,0x10215);
-        write32(output+12,6);write32(output+16,10);write32(output+20,1);ret(0,2);return true;}
+        write32(output+12,6);write32(output+16,padButtonCount);write32(output+20,1);ret(0,2);return true;}
     case 4:{uint32_t callback=arg(1),context=arg(2),flags=arg(3);if(!callback){ret(diInvalid,4);return true;}
         uint32_t instance=allocate(316);
         try{for(auto& entry:padObjects){
@@ -221,7 +237,7 @@ bool joystickMethod(InputObject& object,uint32_t self,uint32_t method){
         if(!format||read32(format)!=24||read32(format+4)!=16){ret(diInvalid,2);return true;}
         uint32_t size=read32(format+12),count=read32(format+16),array=read32(format+20);
         if(!size||size>4096||count>256||(count&&!array)){ret(diInvalid,2);return true;}
-        std::vector<InputFormatObject> items;std::array<bool,6> axisUsed{};std::array<bool,10> buttonUsed{};bool povUsed=false;
+        std::vector<InputFormatObject> items;std::array<bool,6> axisUsed{};std::array<bool,padButtonCount> buttonUsed{};bool povUsed=false;
         for(uint32_t i=0;i<count;++i){
             uint32_t guidAddress=read32(array+i*16),offset=read32(array+i*16+4),type=read32(array+i*16+8);
             uint32_t category=type&0x1f,instance=(type>>8)&0xffff,index=0xffff;
@@ -236,9 +252,9 @@ bool joystickMethod(InputObject& object,uint32_t self,uint32_t method){
             }else if(category&0x10){
                 if((instance==0xffff||instance==0)&&!povUsed){index=0;povUsed=true;}
             }else if(category&12){
-                if(instance!=0xffff){if(instance<10)index=instance;}
-                else for(uint32_t b=0;b<10;++b)if(!buttonUsed[b]){index=b;break;}
-                if(index<10)buttonUsed[index]=true;
+                if(instance!=0xffff){if(instance<padButtonCount)index=instance;}
+                else for(uint32_t b=0;b<padButtonCount;++b)if(!buttonUsed[b]){index=b;break;}
+                if(index<padButtonCount)buttonUsed[index]=true;
             }else{ret(diInvalid,2);return true;}
             if(offset>size||bytes>size-offset){ret(diInvalid,2);return true;}
             // A required object this pad lacks fails like DirectInput does.
