@@ -572,6 +572,15 @@ private:
             }
             mainBrace = src.find('{', src.find("void main()"));
             src.insert(mainBrace + 1, "\n" + prologue);
+            // Widescreen (FO2_WIDESCREEN): perspective positions (w != 1) are scaled by u_wide on the screen's draws,
+            // so the game's 4:3 view keeps its shape on a render size of another shape (d3d9_gles.cpp, wideScale()).
+            {
+                const size_t mainAt = src.find("void main()");
+                src.insert(mainAt, "uniform vec4 u_wide;\n");
+                const size_t last = src.rfind('}');
+                if (last != std::string::npos)
+                    src.insert(last, "\tgl_Position.xy = gl_Position.xy * u_wide.xy + u_wide.zw * gl_Position.w;\n");
+            }
         } else {
             // Texture coordinates at highp: Mali's mediump is fp16, which visibly snaps UVs on tiled
             // surfaces (roads, buildings). Colour maths can stay mediump.
@@ -659,6 +668,7 @@ inline std::string ffpVertexSource(uint32_t key) {
         "uniform mat4 u_wvp;\n"
         "uniform vec4 u_rhw;\n"
         "uniform float vpFlip;\n"
+        "uniform vec4 u_wide;\n"
         "varying vec4 v_diffuse;\n"
         "varying vec4 v_specular;\n"
         "varying highp vec4 v_tc0;\nvarying highp vec4 v_tc1;\nvarying highp vec4 v_tc2;\nvarying highp vec4 v_tc3;\n"
@@ -672,7 +682,8 @@ inline std::string ffpVertexSource(uint32_t key) {
              "    gl_Position = vec4(ndc * w, (a_pos.z * 2.0 - 1.0) * w, w);\n";
     } else {
         s += "    gl_Position = u_wvp * vec4(a_pos.xyz, 1.0);\n"
-             "    gl_Position.z = gl_Position.z * 2.0 - gl_Position.w;\n";
+             "    gl_Position.z = gl_Position.z * 2.0 - gl_Position.w;\n"
+             "    gl_Position.xy = gl_Position.xy * u_wide.xy + u_wide.zw * gl_Position.w;\n";
     }
     s += "    gl_Position.y = gl_Position.y * vpFlip;\n";
     s += (key & kFFPVS_DiffuseBGRA) ? "    v_diffuse = a_diffuse.zyxw;\n" : "    v_diffuse = a_diffuse;\n";
@@ -843,7 +854,8 @@ struct LinkedProgram {
     const ShaderVariant* ps = nullptr;  // null => FFP pixel shader
     GLint vsFloatLoc = -1, vsIntLoc = -1, vsBoolLoc = -1;
     GLint psFloatLoc = -1, psIntLoc = -1, psBoolLoc = -1;
-    GLint vpFlipLoc = -1, alphaTestLoc = -1;
+    GLint vpFlipLoc = -1, alphaTestLoc = -1, wideLoc = -1;
+    float lastWide[4] = {1.0f, 1.0f, 0.0f, 0.0f};
     GLint wvpLoc = -1, rhwLoc = -1, tfactorLoc = -1;
     GLint fogColorLoc = -1, fogParamsLoc = -1, fogRadLoc = -1;
     GLint instanceRegistersLoc = -1;  // nfs_inst of an instanced vertex-shader variant
@@ -1016,6 +1028,8 @@ public:
         lp.vs = vs;
         lp.ps = ps;
         lp.vpFlipLoc = glGetUniformLocation(prog, "vpFlip");
+        lp.wideLoc = glGetUniformLocation(prog, "u_wide");
+        if (lp.wideLoc != -1) glUniform4f(lp.wideLoc, 1.0f, 1.0f, 0.0f, 0.0f);
         lp.alphaTestLoc = glGetUniformLocation(prog, "u_alphaTest");
         lp.fogColorLoc = glGetUniformLocation(prog, "u_fogColor");
         lp.fogParamsLoc = glGetUniformLocation(prog, "u_fogParams");

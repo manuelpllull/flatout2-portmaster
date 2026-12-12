@@ -248,6 +248,10 @@ private:
     const std::vector<D3DVERTEXELEMENT9>& currentElements();
     void traceDraw(const char* kind, UINT prims);
     void tracePositions(D3DPRIMITIVETYPE type, UINT start, UINT prims);
+    // widescreen: this draw's scale (x, y) and offset (x, y) in clip space (decideWide, used by prepareDraw)
+    void decideWide(const void* upData, UINT upStride, INT firstVertex, UINT count);
+    float m_wideDraw[4] = {1.0f, 1.0f, 0.0f, 0.0f};
+    bool m_wideDecided = false;
     void noteBufferReads(UINT firstVertex, UINT vertices, UINT indexLo, UINT indexHi);
     INT m_noteBaseVertex = INT_MIN;   // set by indexed draws just before noteBufferReads
     void patchParticleStrip(D3DPRIMITIVETYPE type, UINT start, UINT vertices);

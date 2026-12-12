@@ -58,6 +58,18 @@ void* g_hostWindow = nullptr;
 HWND g_windowHandle = nullptr;
 uint32_t g_renderWidth = 640;
 uint32_t g_renderHeight = 480;
+// Widescreen (FO2_WIDESCREEN=0 off): FlatOut 2 makes every view 4:3, and another render size stretched it. On the
+// screen's draws (not render targets) perspective positions and the pre-transformed 2D are scaled so the 4:3 picture
+// keeps its shape: on a wider render size x by (4/3) / (width/height), with more of the scene at the sides (the game's
+// frustum is widened to match: guest_runtime.cpp, fo2WidenFrustum); on a narrower one (1:1) y by the inverse, with more
+// above and below. The 2D (HUD, menus) is the game's 4:3 layout, centred. (1, 1) at 4:3.
+static void wideScale(float out[2]) {
+    static const bool on = [] { const char* e = std::getenv("FO2_WIDESCREEN"); return !e || e[0] != '0'; }();
+    out[0] = out[1] = 1.0f;
+    if (!on || !g_renderWidth || !g_renderHeight || g_renderWidth * 3 == g_renderHeight * 4) return;
+    const float k = (4.0f * float(g_renderHeight)) / (3.0f * float(g_renderWidth));
+    if (k < 1.0f) out[0] = k; else out[1] = 1.0f / k;
+}
 
 // glGetError after every draw costs a driver round trip per draw; only with NFSU2_GL_CHECK=1 (the
 // headless smoke test sets it).
@@ -3886,6 +3898,16 @@ bool IDirect3DDevice9GLES::prepareDraw(const void* upData, UINT upStride, INT ba
 
     const float flip = m_rtFlip ? -1.0f : 1.0f;
     if (lp->vpFlipLoc != -1 && lp->lastFlip != flip) { glUniform1f(lp->vpFlipLoc, flip); lp->lastFlip = flip; }
+    // Widescreen: the screen's draws keep the shape of the game's 4:3 view (wideScale, decideWide); render targets
+    // are left alone.
+    float wide[4] = {1.0f, 1.0f, 0.0f, 0.0f};
+    if (m_wideDecided) std::memcpy(wide, m_wideDraw, sizeof wide);
+    else if (!m_rtFlip) wideScale(wide);
+    m_wideDecided = false;
+    if (lp->wideLoc != -1 && std::memcmp(lp->lastWide, wide, sizeof wide) != 0) {
+        glUniform4f(lp->wideLoc, wide[0], wide[1], wide[2], wide[3]);
+        std::memcpy(lp->lastWide, wide, sizeof wide);
+    }
     {
         const DWORD func = m_rs[D3DRS_ALPHAFUNC];
         const float f = (m_rs[D3DRS_ALPHATESTENABLE] && func != D3DCMP_ALWAYS) ? static_cast<float>(func) : 0.0f;
@@ -3901,7 +3923,9 @@ bool IDirect3DDevice9GLES::prepareDraw(const void* upData, UINT upStride, INT ba
             const float vw = static_cast<float>(m_viewport.Width ? m_viewport.Width : 1);
             const float vh = static_cast<float>(m_viewport.Height ? m_viewport.Height : 1);
             const float sx = 2.0f / vw, sy = -2.0f / vh;
-            const float r[4] = {sx, sy, (0.5f - m_viewport.X) * sx - 1.0f, (0.5f - m_viewport.Y) * sy + 1.0f};
+            float r[4] = {sx, sy, (0.5f - m_viewport.X) * sx - 1.0f, (0.5f - m_viewport.Y) * sy + 1.0f};
+            // widescreen: the 2D (HUD, menus, drawn for 640x480) keeps its 4:3 shape, centred
+            r[0] *= wide[0]; r[2] = r[2] * wide[0] + wide[2]; r[1] *= wide[1]; r[3] = r[3] * wide[1] + wide[3];
             if (lp->rhwLoc != -1 && std::memcmp(r, lp->lastRhw, sizeof(r)) != 0) {
                 glUniform4fv(lp->rhwLoc, 1, r);
                 std::memcpy(lp->lastRhw, r, sizeof(r));
@@ -4201,6 +4225,103 @@ void IDirect3DDevice9GLES::noteBufferReads(UINT firstVertex, UINT vertices, UINT
     if (m_boundIB && indexHi > indexLo) m_boundIB->noteDraw(indexLo, indexHi);
 }
 
+extern "C" int fo2InRaceC();   // guest_runtime.cpp: the race physics ran in the last 300 ms
+// Widescreen, per draw (with wideScale): the game draws its 2D (HUD, menus, fades) as flat geometry (w = 1) through the
+// same shaders as its 3D. Its box on the screen is worked out here from the vertices (programmable: c0..c3 as the
+// game's transform; fixed function: the WVP or pre-transformed pixels). A 2D draw over the whole picture without a
+// texture (a fade, a flash, the car reset's blackout) covers the whole screen; in a race, a HUD element in the outer
+// third of the picture keeps its distance to that edge (left / right; top / bottom on a narrower screen) instead of
+// staying in the 4:3 middle. Everything else keeps the 4:3 shape, centred. 3D draws are recognised at their first
+// vertex (w != 1).
+void IDirect3DDevice9GLES::decideWide(const void* upData, UINT upStride, INT firstVertex, UINT count) {
+    float base[4] = {1.0f, 1.0f, 0.0f, 0.0f};
+    if (!m_rtFlip) wideScale(base);
+    std::memcpy(m_wideDraw, base, sizeof m_wideDraw);
+    m_wideDecided = true;
+    if (m_rtFlip || (base[0] == 1.0f && base[1] == 1.0f) || !count || count > 1024 || firstVertex < 0) return;
+    const D3DVERTEXELEMENT9* pe = nullptr;
+    bool rhw = false;
+    for (const auto& e : currentElements()) {
+        if (e.Stream == 0xFF) break;
+        if ((e.Usage == D3DDECLUSAGE_POSITION || e.Usage == D3DDECLUSAGE_POSITIONT) && e.UsageIndex == 0) {
+            pe = &e; rhw = e.Usage == D3DDECLUSAGE_POSITIONT; break;
+        }
+    }
+    if (!pe) return;
+    const int comps = pe->Type == D3DDECLTYPE_FLOAT2 ? 2 : pe->Type == D3DDECLTYPE_FLOAT3 ? 3 : pe->Type == D3DDECLTYPE_FLOAT4 ? 4 : 0;
+    if (!comps) return;
+    const uint8_t* data = nullptr;
+    size_t len = 0;
+    UINT stride = 0;
+    if (upData) {
+        if (pe->Stream != 0 || !upStride) return;
+        data = static_cast<const uint8_t*>(upData); stride = upStride; len = size_t(firstVertex + count) * stride;
+    } else {
+        const StreamBinding& sb = m_streams[pe->Stream];
+        if (!sb.buffer || !sb.stride || sb.buffer->cpuLength() <= sb.offset) return;
+        data = sb.buffer->cpuData() + sb.offset; len = sb.buffer->cpuLength() - sb.offset; stride = sb.stride;
+    }
+    if (!data) return;
+    const bool programmable = m_boundVS && !rhw;
+    float c[16] = {};
+    Matrix4 wvp = Matrix4::identity();
+    if (programmable) m_pipelineManager.getVSConstantF(0, c, 4);
+    else if (!rhw) wvp = Matrix4::multiply(Matrix4::multiply(m_worldMatrix, m_viewMatrix), m_projMatrix);
+    const float vw = float(m_viewport.Width ? m_viewport.Width : 1), vh = float(m_viewport.Height ? m_viewport.Height : 1);
+    float mnx = 1e9f, mxx = -1e9f, mny = 1e9f, mxy = -1e9f;
+    for (UINT i = 0; i < count; ++i) {
+        const size_t at = size_t(firstVertex + i) * stride + pe->Offset;
+        if (at + size_t(comps) * 4 > len) return;
+        float p[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        std::memcpy(p, data + at, size_t(comps) * 4);
+        float x, y, w;
+        if (rhw) {
+            x = (p[0] + 0.5f - float(m_viewport.X)) * 2.0f / vw - 1.0f;
+            y = 1.0f - (p[1] + 0.5f - float(m_viewport.Y)) * 2.0f / vh;
+            w = 1.0f;
+        } else if (programmable) {
+            if (comps < 4) p[3] = 1.0f;
+            x = p[0] * c[0] + p[1] * c[1] + p[2] * c[2] + p[3] * c[3];
+            y = p[0] * c[4] + p[1] * c[5] + p[2] * c[6] + p[3] * c[7];
+            w = p[0] * c[12] + p[1] * c[13] + p[2] * c[14] + p[3] * c[15];
+        } else {
+            x = p[0] * wvp.m[0][0] + p[1] * wvp.m[1][0] + p[2] * wvp.m[2][0] + wvp.m[3][0];
+            y = p[0] * wvp.m[0][1] + p[1] * wvp.m[1][1] + p[2] * wvp.m[2][1] + wvp.m[3][1];
+            w = p[0] * wvp.m[0][3] + p[1] * wvp.m[1][3] + p[2] * wvp.m[2][3] + wvp.m[3][3];
+        }
+        if (!(std::fabs(w - 1.0f) <= 1e-3f)) return;   // 3D (or unknown): the common scale
+        mnx = std::min(mnx, x); mxx = std::max(mxx, x); mny = std::min(mny, y); mxy = std::max(mxy, y);
+    }
+    const bool textured = m_boundTextures[0] != nullptr;
+    static const bool wideTrace = std::getenv("FO2_WIDE_TRACE") != nullptr;   // the full-width 2D draws of a race, logged
+    if (wideTrace && mnx <= -0.98f && mxx >= 0.98f && fo2InRaceC()) {
+        static int n = 0;
+        if (n < 40) { ++n; std::printf("[FO2 WIDE] full-width 2D: %s, box %.3f..%.3f x %.3f..%.3f, %u vertices, %s\n", textured ? "textured" : "plain",
+                                        mnx, mxx, mny, mxy, count, rhw ? "pre-transformed" : programmable ? "shader" : "fixed function"); }
+    }
+    // a texture the game rendered (a copy of the picture for a full-screen effect) counts as a plain fill: it already has
+    // the screen's shape
+    bool fromTarget = false;
+    if (textured && m_boundTextures[0]->GetType() == D3DRTYPE_TEXTURE) {
+        D3DSURFACE_DESC d{};
+        if (static_cast<IDirect3DTexture9GLES*>(m_boundTextures[0])->GetLevelDesc(0, &d) == D3D_OK) fromTarget = (d.Usage & D3DUSAGE_RENDERTARGET) != 0;
+    }
+    if (!textured || fromTarget) {   // a plain fill over the whole picture (fades, the car reset's blackout): the whole screen
+        if (base[0] < 1.0f && mnx <= -0.98f && mxx >= 0.98f) m_wideDraw[0] = 1.0f;
+        if (base[1] < 1.0f && mny <= -0.98f && mxy >= 0.98f) m_wideDraw[1] = 1.0f;
+    }
+    static const bool anchor = [] { const char* e = std::getenv("FO2_HUD_EDGES"); return !e || e[0] != '0'; }();
+    if (!anchor || !fo2InRaceC()) return;
+    if (m_wideDraw[0] < 1.0f && mxx - mnx < 1.2f) {
+        const float cx = (mnx + mxx) * 0.5f, k = m_wideDraw[0];
+        if (cx < -0.33f) m_wideDraw[2] = k - 1.0f; else if (cx > 0.33f) m_wideDraw[2] = 1.0f - k;
+    }
+    if (m_wideDraw[1] < 1.0f && mxy - mny < 1.2f) {
+        const float cy = (mny + mxy) * 0.5f, k = m_wideDraw[1];
+        if (cy > 0.33f) m_wideDraw[3] = 1.0f - k; else if (cy < -0.33f) m_wideDraw[3] = k - 1.0f;
+    }
+}
+
 // Traced frames: the positions a DrawPrimitive reads (FLOAT3 position, transformed by c0..c3): type, range,
 // bounding box, vertices at the origin or behind the eye, and the first few vertices whose clip position is far
 // outside the view (|x| or |y| > 4w): what a garbage vertex in a particle buffer looks like.
@@ -4267,6 +4388,7 @@ STDMETHODIMP IDirect3DDevice9GLES::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType,
     if (traceFrame() >= 0 && static_cast<int>(getD3D9PresentCount()) == traceFrame() && traceSkipCurrent("DP", PrimitiveCount)) return D3D_OK;
     if (expNoDraw() == 2) return D3D_OK;
     patchParticleStrip(PrimitiveType, StartVertex, primitiveCountToVertexCount(PrimitiveType, PrimitiveCount));
+    decideWide(nullptr, 0, static_cast<INT>(StartVertex), primitiveCountToVertexCount(PrimitiveType, PrimitiveCount));
     if (!prepareDraw(nullptr, 0, 0)) return D3D_OK;
     if (expNoDraw() == 1) return D3D_OK;
     noteBufferReads(StartVertex, primitiveCountToVertexCount(PrimitiveType, PrimitiveCount), 0, 0);
@@ -4357,6 +4479,7 @@ STDMETHODIMP IDirect3DDevice9GLES::DrawIndexedPrimitive(D3DPRIMITIVETYPE Primiti
     static const DrawRangeBaseFn drawRangeBase = reinterpret_cast<DrawRangeBaseFn>(SDL_GL_GetProcAddress("glDrawRangeElementsBaseVertex"));
     const bool useBase = drawPath >= 1 && drawBase && drawRangeBase;
     if (expNoDraw() == 2) return D3D_OK;
+    decideWide(nullptr, 0, BaseVertexIndex + static_cast<INT>(MinVertexIndex), NumVertices);
     if (!prepareDraw(nullptr, 0, useBase ? 0 : BaseVertexIndex)) return D3D_OK;
     if (expNoDraw() == 1) return D3D_OK;
     const bool i16 = m_boundIB->getFormat() == D3DFMT_INDEX16;
@@ -4459,6 +4582,7 @@ STDMETHODIMP IDirect3DDevice9GLES::DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveTyp
     if (!PrimitiveCount) return D3D_OK;
     traceDraw("DPUP", PrimitiveCount);
     if (traceFrame() >= 0 && static_cast<int>(getD3D9PresentCount()) == traceFrame() && traceSkipCurrent("DPUP", PrimitiveCount)) return D3D_OK;
+    decideWide(pVertexStreamZeroData, VertexStreamZeroStride, 0, primitiveCountToVertexCount(PrimitiveType, PrimitiveCount));
     if (!prepareDraw(pVertexStreamZeroData, VertexStreamZeroStride, 0)) return D3D_OK;
     { DrawTimer timer;
     glDrawArrays(convertPrimitiveType(PrimitiveType), 0, primitiveCountToVertexCount(PrimitiveType, PrimitiveCount)); }
@@ -4473,6 +4597,7 @@ STDMETHODIMP IDirect3DDevice9GLES::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE Primi
     if (!PrimitiveCount) return D3D_OK;
     traceDraw("DIPUP", PrimitiveCount);
     if (traceFrame() >= 0 && static_cast<int>(getD3D9PresentCount()) == traceFrame() && traceSkipCurrent("DIPUP", PrimitiveCount)) return D3D_OK;
+    decideWide(pVertexStreamZeroData, VertexStreamZeroStride, static_cast<INT>(MinVertexIndex), NumVertices);
     if (!prepareDraw(pVertexStreamZeroData, VertexStreamZeroStride, 0)) return D3D_OK;
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
     { DrawTimer timer;

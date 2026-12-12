@@ -1168,7 +1168,75 @@ bool hudReplay(){
     }
     return true;
 }
+// ---- FO2 pass cache (guest_runtime.cpp, FO2_FX_CACHE) ----
+// A capture (nfsCapBegin/nfsCapEnd) kept for replay: the calls, the bytes they point at, and the objects they name
+// (checked at replay when handlesRetiredEpoch has moved, as hudReplay does).
+// Arguments past a device method's own (device handle included) are whatever was on the guest stack: not compared.
+static int passArgCount(uint32_t kind,uint32_t method){
+    if(kind!=2)return 9;
+    switch(method){case 57:case 65:case 87:case 89:case 92:case 104:case 107:return 3;
+        case 67:case 69:case 94:case 96:case 98:case 109:case 111:case 113:return 4;default:return 9;}
+}
+struct PassRec {std::vector<CapRec> recs;std::vector<uint8_t> bytes;std::vector<std::pair<uint32_t,IUnknown*>> objs;uint64_t epoch=0;uint64_t sig=0;};
+uint32_t passScratch=0,passScratchSize=0;
+PassRec* passRecTake(){
+    if(capBad)return nullptr;
+    auto* r=new PassRec;r->recs=capRecs;r->bytes=capBytes;r->epoch=handlesRetiredEpoch.load(std::memory_order_acquire);
+    uint64_t h=0x9E3779B97F4A7C15ull^r->recs.size();
+    auto mix=[&](uint64_t v){h^=v+0x9E3779B97F4A7C15ull+(h<<6)+(h>>2);h*=0xBF58476D1CE4E5B9ull;};
+    for(const CapRec& c:r->recs){
+        uint32_t a[9]={};const int n=passArgCount(c.kind,c.method);for(int i=0;i<n;++i)a[i]=c.a[i];
+        for(int k=0;k<2;++k)if(c.arg[k]<9)a[c.arg[k]]=c.len[k];   // pointers vary: the data is hashed below
+        mix(c.kind|uint64_t(c.method)<<32);for(int i=0;i<9;++i)mix(a[i]);
+        uint32_t obj=0;
+        switch(c.method){case 65:case 100:case 37:obj=c.a[2];break;case 87:case 92:case 107:case 104:case 39:obj=c.a[1];break;default:break;}
+        if(obj){Object* o=cachedObject(obj);if(!o){delete r;return nullptr;}r->objs.push_back({obj,o->native});}
+    }
+    for(size_t i=0;i<r->bytes.size();i+=8){uint64_t v=0;std::memcpy(&v,r->bytes.data()+i,std::min<size_t>(8,r->bytes.size()-i));mix(v);}
+    r->sig=h;return r;
+}
+// 1 replayed, 0 an object it names is gone (nothing sent), -1 a call was not taken (the rest not sent)
+int passRecReplay(PassRec* r){
+    const uint64_t curEpoch=handlesRetiredEpoch.load(std::memory_order_acquire);
+    if(r->epoch!=curEpoch){
+        std::lock_guard<std::recursive_mutex> lock(objectsMutex);
+        for(const auto& o:r->objs){auto f=objects.find(o.first);if(f==objects.end()||f->second.native!=o.second)return 0;}
+        r->epoch=curEpoch;
+    }
+    if(r->bytes.size()>passScratchSize){
+        if(passScratch)freeGuest(passScratch);
+        passScratchSize=static_cast<uint32_t>(r->bytes.size()*2+4096);passScratch=allocateGuest(passScratchSize);
+        if(!passScratch){passScratchSize=0;return 0;}
+    }
+    if(!r->bytes.empty())std::memcpy(pointer(passScratch),r->bytes.data(),r->bytes.size());
+    for(const CapRec& c:r->recs){
+        uint32_t a[12]={};for(int i=0;i<9;++i)a[i]=c.a[i];
+        for(int k=0;k<2;++k)if(c.arg[k]<9&&c.len[k])a[c.arg[k]]=passScratch+c.off[k];
+        uint32_t count=0,result=0;if(!tryDefer(c.kind,c.method,a,&count,&result))return -1;
+    }
+    return 1;
+}
 }  // namespace rt
+extern "C" void* nfsPassRecTake(){return rt::enabled?rt::passRecTake():nullptr;}
+extern "C" uint64_t nfsPassRecSig(const void* r){return static_cast<const rt::PassRec*>(r)->sig;}
+extern "C" uint32_t nfsPassRecCount(const void* r){return static_cast<uint32_t>(static_cast<const rt::PassRec*>(r)->recs.size());}
+extern "C" int nfsPassRecReplay(void* r){return rt::enabled?rt::passRecReplay(static_cast<rt::PassRec*>(r)):0;}
+extern "C" void nfsPassRecFree(void* r){delete static_cast<rt::PassRec*>(r);}
+// The first call where two recordings differ, for the log: index, then kind/method and arguments of each.
+extern "C" void nfsPassRecDiff(const void* x,const void* y,char* out,size_t size){
+    const auto& a=static_cast<const rt::PassRec*>(x)->recs;const auto& b=static_cast<const rt::PassRec*>(y)->recs;
+    size_t i=0;
+    for(;i<a.size()&&i<b.size();++i){
+        const auto& p=a[i];const auto& q=b[i];bool same=p.kind==q.kind&&p.method==q.method;
+        for(int k=0;same&&k<rt::passArgCount(p.kind,p.method);++k)if(k!=int(p.arg[0])&&k!=int(p.arg[1])&&p.a[k]!=q.a[k])same=false;
+        if(same&&(p.len[0]!=q.len[0]||p.len[1]!=q.len[1]))same=false;
+        if(!same)break;
+    }
+    auto desc=[](const std::vector<rt::CapRec>& v,size_t i){
+        if(i>=v.size())return std::string("(end)");
+        char s[96];std::snprintf(s,sizeof s,"k%u/m%u %x %x %x %x",v[i].kind,v[i].method,v[i].a[1],v[i].a[2],v[i].a[3],v[i].a[4]);return std::string(s);};
+    std::snprintf(out,size,"%zu vs %zu calls, first difference at %zu: %s | %s",a.size(),b.size(),i,desc(a,i).c_str(),desc(b,i).c_str());
+}
 // Native D3DX effect engine (src/runtime/fx_cache.c): a device method call (args[0] = the device handle),
 // queued or filtered without the guest COM dispatch layers. 0 = must take the regular (synchronous) path.
 extern "C" int nfsD3dDeviceCall(uint32_t method,const uint32_t* args,uint32_t* result){
