@@ -276,7 +276,7 @@ pub fn cmd_lift(exe: &str, catalog_path: &str, outdir: &str, split: usize, split
         if kind == "setjmp" {
             call_rewrites.push((call, format!("RECOMP_SETJMP_CALL(sub_{va:08X});")));
         } else if kind == "longjmp" {
-            call_rewrites.push((call, "RECOMP_CALL(as2_longjmp);".into()));
+            call_rewrites.push((call, "RECOMP_CALL(port_longjmp);".into()));
         }
     }
     let mut md = Decoder::new(true);
