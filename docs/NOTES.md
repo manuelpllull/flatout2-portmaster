@@ -686,6 +686,7 @@ by zeroing page ranges of the real exe on the console (scratchpad bisect.sh: pag
 for 10 s (d3d9AddNotice: a list of notices with their colour and time) and printed by `fo2.aarch64 --version`. The launcher
 fetches the latest release tag from api.github.com in the background while it prepares the game (curl or wget, 4 s at
 most, FO2_UPDATE_CHECK=0 off) and passes a newer one as FO2_UPDATE_AVAILABLE (shown 15 s, in green). FO2_PORT_VERSION_TEST pretends another version (screenshots).
+The update check was removed in 2.4.0 (launcher and runtime): as a PortMaster port, updates come through PortMaster.
 
 **A stutter every 2 s (2.2.1).** Found in the Alien Shooter 2 port, which shares this code: the 120-frame report
 gathered, on the render thread, every thread's /proc stat, memory, I/O and the wait breakdown and wrote them to the
@@ -736,3 +737,9 @@ they point to) and switch cases. 4,872 functions, 57 MB of C, 2,463 unimplemente
 
 By then: CRT, archives, FMOD, DirectInput and the D3D9 device (720x480 on the Mali, GLES 3.2 context) are up,
 and the game has written `Savegame/options.cfg` and `device.cfg`.
+
+**PortMaster's bot (pmcheck 0.2.53, 2026-12-09) on the 2.3.x zip: 1 error, 3 warnings, 4 notes, all about the package.** The release build
+(`build_release.py`) turns `README.md` into `flatout2/flatout2.md`; the bot wants `flatout2/README.md`, so the final zip is repacked with that
+name (scratchpad pkg2.sh). The launcher: nothing before the PortMaster header (the explanation lives in `tools/fo2_setup`), `cd $GAMEDIR`, and no
+`FO2_CAP` switch (`--cap=60`; the limit is chosen in the game's options, frame_cap.txt). `screenshot.png` over 100 KB: `images/screenshot.png`
+is `r36s.png` at 64 colours (91 KB). The two notes are fixed too: `images/cover.png` (another race screenshot, 64 -> 40 colours, 94 KB) ships as `cover.png`, and port.json has `exp: false`. pmcheck 0.2.53 itself (github.com/PortsMaster/pmcheck, run with `python3 -m pmcheck <zip|folder>`; Pillow and shellcheck absent here) then gives 0 errors, 0 warnings, 0 notes.

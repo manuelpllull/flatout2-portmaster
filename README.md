@@ -4,7 +4,7 @@ FlatOut 2 (PC) statically recompiled to native ARM64 Linux, as a PortMaster port
 
 **Transparency:** this port was developed entirely with Claude, Anthropic's AI, which wrote the code. My own part was testing it on real consoles, analysing the results and proposing improvements.
 
-> **New in 2.3.2:** the launcher works on more systems: muOS (finds its PortMaster and the `ports/flatout2` folder) and ZyperOS on the GKD Pixel II (no Wayland there); see [Other systems](#other-systems). **New in 2.3.1:** fixes the game falling back to its highest graphics settings on muOS (races could hang while loading on 1 GB consoles). **New in 2.3.0:** [online multiplayer](#online-multiplayer) through OpenSpy, with other consoles and with PC players. **New in 2.2.0:** the port shows its version at launch and tells you when a newer release is out. **New in 2.1.0:** the port accepts other releases of the game (GOG, Steam, retail patch 1.2), see [What you need](#what-you-need). **New in 2.0.0:** [LAN multiplayer](#lan-multiplayer) between consoles and with a Windows PC, and native gamepad support with **analog steering** (progressive d-pad steering on consoles without a stick). [Download it from the Releases](https://github.com/badcats72/flatout2-portmaster/releases/latest).
+> **New in 2.4.0:** the game is built on the console at first launch from your own game files (about 35 minutes, once); PlayStation 2 controls with the console's own button legend; no stretching on any screen shape, with the race HUD at the screen's edges; the screen's native resolution with a render scale option; a frame rate limit (30/60/90/120) and a face-button swap in the options; d-pad steering on every console. **New in 2.3.2:** the launcher works on more systems: muOS (finds its PortMaster and the `ports/flatout2` folder) and ZyperOS on the GKD Pixel II (no Wayland there); see [Other systems](#other-systems). **New in 2.3.1:** fixes the game falling back to its highest graphics settings on muOS (races could hang while loading on 1 GB consoles). **New in 2.3.0:** [online multiplayer](#online-multiplayer) through OpenSpy, with other consoles and with PC players. **New in 2.2.0:** the port shows its version at launch. **New in 2.1.0:** the port accepts other releases of the game (GOG, Steam, retail patch 1.2), see [What you need](#what-you-need). **New in 2.0.0:** [LAN multiplayer](#lan-multiplayer) between consoles and with a Windows PC, and native gamepad support with **analog steering** (progressive d-pad steering on consoles without a stick). [Download it from the Releases](https://github.com/badcats72/flatout2-portmaster/releases/latest).
 
 <!-- SCREENSHOTS: one per console, same place in the game, FPS counter visible -->
 
@@ -23,6 +23,8 @@ Click an image to see it at its real resolution.
 | Anbernic RG351P | RK3326 | Cortex-A35 | Mali-G31 MP2 | dArkOS | 480x320 | 33 | 20 | 18 |
 | GKD Pixel II | RK3326S | Cortex-A35 | Mali-G31 2EE | RogueOS | 640x480 | 36 | 23 | 17 |
 | GKD Pixel II | RK3326S | Cortex-A35 | Mali-G31 2EE | ZyperOS | 640x480 | 30 | 17 | 16 |
+
+Since 2.4.0 the game renders at the screen's own resolution by default, and the picture keeps its shape on every screen (FlatOut 2 was made for 4:3 and was stretched before): in a race the 3D fills a wide screen and shows more at the sides (on a square one, more above and below), and the HUD stays at the screen's edges; menus and loading screens are 4:3 with bars.
 
 Measured with the port's own FPS counter by playing one lap on the same track with the same car, in similar driving, with busy moments and quiet ones. The Knulli, dArkOS and RogueOS figures are the ones on the screenshots above (taken with 1.1.0; 2.0.0 runs at the same speed); the muOS and ZyperOS ones were measured with 2.3.2 (see [Other systems](#other-systems)). Expect some variation between races.
 
@@ -65,7 +67,7 @@ The game must be **version 1.2** (v2.1.0.9): the GOG and Zoom Platform releases 
 
 ### d3dx9_30.dll
 
-The game also needs `d3dx9_30.dll`, next to `FlatOut2.exe` (so in `ports/flatout2/gamedata/`). It is a Microsoft DirectX file: the port cannot include it. Some releases have it in their folder already. If yours does not, either:
+The game also needs `d3dx9_30.dll`, next to `FlatOut2.exe` (so in `ports/flatout2/gamedata/`). It is a Microsoft DirectX file: the port cannot include it. **The GOG release does not have it** (its game folder has no copy), so GOG players always need one of the two ways below; check whether your release has it. Either:
 
 - **From a Windows PC:** copy `C:\Windows\SysWOW64\d3dx9_30.dll` (the 32-bit one: not the one in `System32`).
 - **From Microsoft:** download the [DirectX End-User Runtimes (June 2010)](https://www.microsoft.com/en-us/download/details.aspx?id=8109) (`directx_Jun2010_redist.exe`, 96 MB). Open it with [7-Zip](https://www.7-zip.org/), then open `Apr2006_d3dx9_30_x86.cab` inside it: the DLL is in there.
@@ -90,23 +92,31 @@ Install the new release over the old one: your game files and your saves stay as
 
 The console is seen by the game as an Xbox gamepad: **steering is analog** on the left stick. On consoles without a stick, the d-pad steers progressively, like a stick pushed by the thumb. A small dead zone ignores a stick that drifts at rest.
 
-| Button | In a race |
-|---|---|
-| Left stick / d-pad | Steer |
-| South button | Accelerate, confirm |
-| West button | Brake, reverse |
-| East button | Handbrake, back |
-| North button | Reset the car |
-| R1 | Nitro |
-| R2 / L2 | Shift up / down |
-| Select | Change camera |
-| Start | Pause |
+The buttons follow the PlayStation 2 release of the game, by position: the bottom button accelerates as the PS2's cross did, the left one brakes as its square did, and so on. The menus show the letters printed on the console (Nintendo layout, as on the R36S: B at the bottom, A on the right, Y on the left, X at the top).
 
-The game's own Options > Controls menu can remap the controls and set the steering's dead zone, saturation and sensitivity. Your changes are kept.
+| Button | In a race | In the menus |
+|---|---|---|
+| Left stick / d-pad | Steer | Move |
+| Bottom (B) | Accelerate | Confirm |
+| Left (Y) | Brake, reverse | Extra action (test car, track info) |
+| Right (A) | Handbrake | Back |
+| Top (X) | Reset the car | |
+| R1 | Nitro | |
+| L1 | Look back | |
+| L2 | Player list | |
+| R2 / L3 | Shift up / down (manual gearbox) | |
+| Select | Change camera | |
+| Start | Pause | Back |
+
+The game's own Options > Controls menu can remap the controls and set the steering's dead zone, saturation and sensitivity. Your changes are kept. Two settings of the port are in the game's options:
+
+- **Options > Game options > Render scale:** 100% (the screen's own resolution, the default on every console), 90, 75 or 50%, each shown with the size it gives. It applies at the next start (`render_scale.txt`). A lower scale is faster and softer.
+- **Options > Game options > Frame rate limit:** 30, 60 (default), 90 or 120 FPS. It applies at once and is kept (`frame_cap.txt`). The screen's refresh rate still limits what you see.
+- **Options > Controller options > Face buttons:** *Swapped* exchanges A/B and X/Y, for systems that report them the other way round (the same as Select + L1).
 
 | Combination | Action |
 |---|---|
-| **Select + L1** | Swaps A/B and X/Y, remembered. Use it once if your buttons are the wrong way round |
+| **Select + L1** | Swaps A/B and X/Y, remembered (as the Face buttons option). Use it once if your buttons are the wrong way round |
 | **L2 + R2** | Shows or hides the FPS counter, which counts from that moment |
 | **L1 + R2** | Screenshot, saved as `ports/flatout2/screenshot_N.ppm` |
 | **Select + Start** | Quit |
@@ -131,7 +141,7 @@ Up to 8 players over the same Wi-Fi network: in the game, choose Multiplayer, th
 
 ## What this port adds
 
-- The port's version shown for the first seconds of the game, and a check for a newer release on GitHub (one request at launch, only with a network connection; nothing is downloaded).
+- The port's version shown for the first seconds of the game. Updates come through PortMaster: the port does not look for them itself.
 - A 100% save in profile slot 8, named **TEST**: every car and every event unlocked, to try the whole game at once.
 - A fourth chase camera, close to the car.
 - Native FMV decoding through the console's FFmpeg (no FFmpeg, no videos).
@@ -154,7 +164,7 @@ Up to 8 players over the same Wi-Fi network: in the game, choose Multiplayer, th
 
 ## Version
 
-Current version: **2.3.2**. See the [Releases](https://github.com/badcats72/flatout2-portmaster/releases) for what changed.
+Current version: **2.4.0**. See the [Releases](https://github.com/badcats72/flatout2-portmaster/releases) for what changed.
 
 ## Advanced settings
 
@@ -162,9 +172,14 @@ Optional file `ports/flatout2/fo2.env`, one `VARIABLE=value` per line:
 
 | Variable | Effect |
 |---|---|
-| `FO2_CAP=30` | Frame rate limit (60 by default). 30 gives a steadier picture on small chips |
-| `FO2_RENDER=640x480` | Render size |
+| `FO2_RENDER=640x480` | Render size, any shape (by default the screen's own, times the render scale) |
+| `FO2_RENDER_SCALE=75` | Render scale in percent until one is chosen in the options |
+| `FO2_WIDESCREEN=0` | No shape correction: the picture is 4:3 with black bars on screens of another shape (`FO2_STRETCH=1`: stretched, as up to 2.3.0) |
+| `FO2_HUD_EDGES=0` | Race HUD in the 4:3 middle of a wide or square screen instead of at its edges |
 | `FO2_SWAP_ABXY=1` | Start with A/B and X/Y swapped |
+| `FO2_BUTTON_LABELS=xbox` | Button letters in the menus for a console labelled like an Xbox pad (A at the bottom). `playstation` shows the PS2's symbols, `keys` the PC's keyboard keys. Default `nintendo` (B at the bottom) |
+| `FO2_PAD_LAYOUT=pc` | L2 shifts down as up to 2.3.0, and the 2.x pad bindings are kept (no look back or player list on the shoulders) |
+| `FO2_PORT_OPTIONS=0` | Leaves the game's options menus as they are (no Frame rate limit or Face buttons entries) |
 | `FO2_KEEP_SETTINGS=1` | Keep the game's own graphics settings (the launcher otherwise forces the lowest) |
 | `NFSU2_SHOW_FPS=1` | FPS counter on at launch |
 | `FO2_STICK_DEADZONE=15` | Stick dead zone in percent (15 by default). Raise it if your stick drifts |
@@ -174,8 +189,8 @@ Optional file `ports/flatout2/fo2.env`, one `VARIABLE=value` per line:
 | `FO2_ONLINE=0` | Online entry taken out of the multiplayer menu |
 | `FO2_WIFI_AWAKE=0` | Leave the Wi-Fi's power saving on during LAN games |
 | `FO2_NET_TRACE=1` | Logs every online connection (sent and received data) in `log.txt`, for diagnosing a network problem |
-| `FO2_UPDATE_CHECK=0` | No check for a newer release at launch |
 | `FO2_ANY_EXE=1` | Build from a `FlatOut2.exe` of another version than 1.2 (for testing only: it will most likely crash). Protected executables stay refused |
+| `FO2_FX_CACHE=0` | Pass cache off: every effect pass runs d3dx9's own state setup again, as up to 2.3.0. Only for diagnosing a rendering problem |
 | `FO2_THREADS=1` | The build's translation step on one core (less memory; it uses one by itself below 560 MB free) |
 | `NFSU2_PARALLEL_THREADS=` | Empty: the sound engine's threads take turns with the game again, as in 1.0.0. Only for diagnosing a sound problem |
 
