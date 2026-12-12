@@ -8,8 +8,18 @@
 # the first console, for messages when PortMaster's control.txt does not name it
 [ -z "$CUR_TTY" ] && [ -w /dev/tty1 ] && CUR_TTY=/dev/tty1
 
+# A message on the console's screen: PortMaster's own dialog, which every firmware shows (the text console, CUR_TTY, is not
+# the screen on some, e.g. Knulli); without it, the text console.
+fo2_say() {
+  if command -v pm_message > /dev/null 2>&1; then pm_message "$1"
+  elif [ -n "$CUR_TTY" ]; then printf "c
+%s
+" "$1" > "$CUR_TTY"; fi
+}
+
 fo2_files() {
   echo "FlatOut 2 (recompiled), $(date)"; uname -a
+  mkdir -p gamedata   # the zip has no gamedata/ (the player's game goes there): made here, so the message below names a folder that exists
   # The game's files, from any PC release: FlatOut2.exe in any case, at the top of gamedata/ or in a folder copied
   # inside it (the game's own folder, or a GOG installer's "app"), in which case that folder's content is moved up.
   findexe() { find "$1" -maxdepth "$2" -type f -iname flatout2.exe 2>/dev/null | head -1; }
@@ -25,12 +35,12 @@ fo2_files() {
   fi
   if [ -z "$EXE" ]; then
     echo "Game files not found: copy the PC game into $GAMEDIR/gamedata/"
-    [ -n "$CUR_TTY" ] && printf "\033c\nFlatOut 2: copy the PC game files into\n%s/gamedata/\n" "$GAMEDIR" > "$CUR_TTY"
-    sleep 5
+    fo2_say "FlatOut 2: copy the PC game files into ports/flatout2/gamedata/, then start the port again."
+    sleep 10
     return 1
   fi
   EXE_MD5=$(md5sum "$EXE" | cut -d' ' -f1)
-  echo "FlatOut2.exe: MD5 $EXE_MD5, $(stat -c %s "$EXE") bytes"
+  echo "FlatOut2.exe: MD5 $EXE_MD5, $(wc -c < "$EXE" | tr -d " ") bytes"
   # d3dx9_30.dll (DirectX 9, June 2006) is needed: some releases install it with DirectX instead of in the game's folder.
   if [ -z "$(find gamedata -maxdepth 1 -type f -iname d3dx9_30.dll | head -1)" ]; then
     D3DX=$(find gamedata -maxdepth 4 -type f -iname d3dx9_30.dll 2>/dev/null | head -1)
@@ -38,7 +48,7 @@ fo2_files() {
       cp -f "$D3DX" gamedata/d3dx9_30.dll
     else
       echo "d3dx9_30.dll not found: copy it from a Windows PC (C:\\Windows\\SysWOW64\\d3dx9_30.dll) into $GAMEDIR/gamedata/"
-      [ -n "$CUR_TTY" ] && printf "\033c\nFlatOut 2: d3dx9_30.dll is missing.\nCopy it from a Windows PC\n(C:\\\\Windows\\\\SysWOW64\\\\d3dx9_30.dll)\ninto %s/gamedata/\n" "$GAMEDIR" > "$CUR_TTY"
+      fo2_say "FlatOut 2: d3dx9_30.dll is missing. Copy it from a Windows PC (C:\Windows\SysWOW64\d3dx9_30.dll) into ports/flatout2/gamedata/, then start the port again."
       sleep 8
       return 1
     fi
@@ -56,7 +66,7 @@ fo2_build() {
   # the program was made from. A console without the kit runs the fo2.aarch64 it has.
   case "$(uname -m)" in aarch64|arm64) ;; *) echo "FlatOut 2 needs 64-bit ARM Linux"; return 1 ;; esac
   DLL=$(find gamedata -maxdepth 1 -type f -iname d3dx9_30.dll | head -1)
-  FO2_STAMP="exe=$EXE_MD5 dll=$(md5sum "$DLL" | cut -d' ' -f1) kit=$(cat fo2kit.version 2>/dev/null || stat -c %s fo2kit.squashfs 2>/dev/null)"
+  FO2_STAMP="exe=$EXE_MD5 dll=$(md5sum "$DLL" | cut -d' ' -f1) kit=$(cat fo2kit.version 2>/dev/null || wc -c < fo2kit.squashfs 2>/dev/null | tr -d " ")"
   if [ -f fo2kit.squashfs ] && { [ ! -f fo2.aarch64 ] || [ "$(cat fo2.built 2>/dev/null)" != "$FO2_STAMP" ]; }; then
     echo "Building fo2.aarch64 ($FO2_STAMP)"
     export GAMEDIR EXE="$GAMEDIR/$EXE" DLL="$GAMEDIR/$DLL" FO2_STAMP ESUDO controlfolder DEVICE_ARCH
@@ -84,7 +94,7 @@ fo2_build() {
     fi
     if [ "$(cat fo2.built 2>/dev/null)" != "$FO2_STAMP" ]; then
       echo "The build did not finish: see $GAMEDIR/build.log"
-      [ -n "$CUR_TTY" ] && printf "\nFlatOut 2: the build did not finish.\nIt carries on from where it stopped\nat the next launch.\nDetails: ports/flatout2/build.log\n" > "$CUR_TTY"
+      fo2_say "FlatOut 2: the build did not finish. It carries on from where it stopped at the next launch. Details: ports/flatout2/build.log"
       sleep 8
       return 1
     fi
@@ -93,48 +103,49 @@ fo2_build() {
 }
 
 fo2_settings() {
-  # Per console: video driver, render size and frame rate limit.
+  # Per console: video driver and the like. The render size is the screen's own (the runtime reads the panel's
+  # mode; Options > Game options > Render scale lowers it, FO2_RENDER=WxH sets it).
   KMS_VT=0
+  # ROCKNIX runs a Wayland compositor (Sway); other systems draw straight to the screen. 0 when its socket is there.
+  has_wayland() {
+    W_DIR="${XDG_RUNTIME_DIR:-/run/0-runtime-dir}"; W_SOCK="${WAYLAND_DISPLAY:-wayland-1}"
+    [ -S "$W_DIR/$W_SOCK" ] || { W_SOCK=wayland-0; [ -S "$W_DIR/$W_SOCK" ]; } || return 1
+    export XDG_RUNTIME_DIR="$W_DIR" WAYLAND_DISPLAY="$W_SOCK"
+  }
   case "$MODEL" in
     *R36S*|*r36s*)   # RK3326, 640x480. Community fix by Coreilabs (github.com/coreilabs/flatout2-fix-r36s-darkosEN, MIT),
              # tested on an R36S with dArkOSen, where the game otherwise stayed on a black screen.
-             DEFAULT_DRIVER=KMSDRM; DEFAULT_RENDER=640x480; DEFAULT_CAP=60; KMS_VT=1
+             DEFAULT_DRIVER=KMSDRM; KMS_VT=1
              export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}" ALSOFT_DRIVERS="${ALSOFT_DRIVERS:-alsa}"
              export SDL_VIDEO_GL_DRIVER="${SDL_VIDEO_GL_DRIVER:-libGLESv2.so}" SDL_VIDEO_EGL_DRIVER="${SDL_VIDEO_EGL_DRIVER:-libEGL.so}"
              export FO2_CPU_BOOST="${FO2_CPU_BOOST:-0}"                       # as tested: the system's CPU maximum
              export FO2_VIDEO_THREADS="${FO2_VIDEO_THREADS:-3}" FO2_VIDEO_FAST="${FO2_VIDEO_FAST:-1}" ;;
-    *Pixel2*) DEFAULT_DRIVER=wayland; DEFAULT_RENDER=640x480; DEFAULT_CAP=60   # ROCKNIX under Sway, GKD Pixel II (Cortex-A35, Mali-G31)
-             export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/0-runtime-dir}" WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
-             export FO2_SWAP_ABXY="${FO2_SWAP_ABXY:-1}"                       # its mapping has A/B and X/Y the other way round
+    *Pixel2*)   # GKD Pixel II (Cortex-A35, Mali-G31). ROCKNIX runs Sway (Wayland); ZyperOS has no compositor: KMSDRM there.
+             if has_wayland; then
+               DEFAULT_DRIVER=wayland
+               export FO2_SWAP_ABXY="${FO2_SWAP_ABXY:-1}"                     # ROCKNIX's mapping has A/B and X/Y the other way round
+             else
+               DEFAULT_DRIVER=KMSDRM                                           # ZyperOS: its mapping is already the right way round
+             fi
              export FO2_VIDEO_THREADS="${FO2_VIDEO_THREADS:-3}" FO2_VIDEO_FAST="${FO2_VIDEO_FAST:-1}" ;;
-    *RG351*) DEFAULT_DRIVER=KMSDRM; DEFAULT_RENDER=480x320; DEFAULT_CAP=60   # dArkOS, RK3326, 480x320 panel mounted rotated
-             case "$MODEL" in *RG351MP*|*RG351V*) DEFAULT_RENDER=640x480 ;; esac   # their panel is 640x480
+    *RG351*) DEFAULT_DRIVER=KMSDRM   # dArkOS, RK3326, 480x320 panel mounted rotated (RG351MP/V: 640x480)
              export FO2_SWAP_ABXY="${FO2_SWAP_ABXY:-1}"                       # its mapping has A/B and X/Y the other way round
              export FO2_VIDEO_THREADS="${FO2_VIDEO_THREADS:-3}" FO2_VIDEO_FAST="${FO2_VIDEO_FAST:-1}" ;;   # lighter video decoding
-    *RG34XX*) DEFAULT_DRIVER=mali;  DEFAULT_RENDER=648x432; DEFAULT_CAP=60 ;;   # Knulli, RG34XX-SP
-    *)  # A console nobody has tested: SDL picks the video driver (mali when there is no DRM device), the render size
-        # follows the screen with at most 480 lines, the frame rate limit is the prudent one.
+    *RG34XX*)   # RG34XX-SP (720x480): Knulli and muOS (Mali's own driver), ROCKNIX (Wayland)
+             if has_wayland; then DEFAULT_DRIVER=wayland; else DEFAULT_DRIVER=mali; fi ;;
+    *)  # A console nobody has tested: SDL picks the video driver (mali when there is no DRM device).
         DEFAULT_DRIVER=""; [ -e /dev/dri/card0 ] || DEFAULT_DRIVER=mali
-        SW=${DISPLAY_WIDTH:-640}; SH=${DISPLAY_HEIGHT:-480}
-        [ "$SW" -lt "$SH" ] && { T=$SW; SW=$SH; SH=$T; }
-        if [ "$SH" -gt 480 ]; then SW=$(( SW * 480 / SH )); SH=480; fi
-        DEFAULT_RENDER="$(( SW / 2 * 2 ))x$(( SH / 2 * 2 ))"; DEFAULT_CAP=60
         export FO2_VIDEO_THREADS="${FO2_VIDEO_THREADS:-3}" FO2_VIDEO_FAST="${FO2_VIDEO_FAST:-1}" ;;
-  esac
-  # One launcher since v1.1.0, up to 60 FPS everywhere (FO2_CAP=30 in fo2.env for a steady 30). A copy named "... 30 FPS" still caps at 30.
-  case "$(basename "$0")" in
-    *Unlock*)   DEFAULT_CAP=60 ;;
-    *"30 FPS"*) DEFAULT_CAP=30 ;;
   esac
   # Sysfs writes: the launcher is not always root (dArkOS runs it as ark, PortMaster's control.txt sets ESUDO).
   wsys() { echo "$2" | $ESUDO tee "$1" > /dev/null 2>&1; }
 
   [ -n "${SDL_VIDEODRIVER:-$DEFAULT_DRIVER}" ] && export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-$DEFAULT_DRIVER}"
+  echo "Video driver: ${SDL_VIDEODRIVER:-SDL default}"
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/var/run}"   # PipeWire's socket on Knulli
   [ -n "$sdl_controllerconfig" ] && export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
+  [ "${ANALOG_STICKS:-}" = "0" ] && export FO2_NO_STICKS="${FO2_NO_STICKS:-1}"   # a console without sticks: only its d-pad steers
   export NFSU2_SHOW_FPS="${FO2_SHOW_FPS:-0}"              # FPS counter, hidden at launch (L2 + R2 or Select + R3 toggles it)
-  export FO2_RENDER="${FO2_RENDER:-$DEFAULT_RENDER}"     # RG34XX-SP: 3:2 at 90%, scaled to the full screen; 720x480 is native but costs more
-                                                  # (576x384 gains about 5% in the heaviest scenes)
   # fo2.env next to the binary: optional VAR=value lines (# comments), exported before the launch, to try the
   # runtime's switches without editing this script (e.g. FO2_GPU_STRETCH=0, FO2_CPUID_EDX_OFF=800000).
   if [ -f fo2.env ]; then
@@ -142,37 +153,6 @@ fo2_settings() {
       line="${line%%#*}"; line="$(echo "$line" | tr -d '\r' | sed 's/^ *//;s/ *$//')"
       case "$line" in *=*) export "$line";; esac
     done < fo2.env
-  fi
-
-  # Update check (FO2_UPDATE_CHECK=0 skips it): the tag of the port's latest release on GitHub, fetched in the background
-  # while the launcher prepares the game (at most 4 s). Nothing else is sent or downloaded. Offline, nothing is shown.
-  UPDATE_TMP="/tmp/fo2_latest.$$"; UPDATE_PID=""
-  if [ "${FO2_UPDATE_CHECK:-1}" != "0" ]; then
-    (
-      URL=https://api.github.com/repos/badcats72/flatout2-portmaster/releases/latest
-      if command -v curl > /dev/null 2>&1; then curl -fsSL -m 4 "$URL" 2>/dev/null
-      elif command -v wget > /dev/null 2>&1; then wget -qO- -T 4 "$URL" 2>/dev/null; fi \
-        | sed -n 's/.*"tag_name" *: *"v\{0,1\}\([0-9][0-9.]*\)".*/\1/p' | head -1 > "$UPDATE_TMP"
-    ) &
-    UPDATE_PID=$!
-  fi
-  newer() {  # 0 when the dotted version $1 is newer than $2
-    awk -v a="$1" -v b="$2" 'BEGIN { n = split(a, x, "."); m = split(b, y, "."); if (m > n) n = m
-      for (i = 1; i <= n; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 1 }'
-  }
-
-  # Savegame/device.cfg keeps the display mode (width, height, bits at bytes 120/124/128). At boot the game
-  # looks for it among the adapter's modes; the runtime offers only FO2_RENDER, so the 1280x1024x32 its
-  # auto-configuration stores never matched, and the auto-configuration (highest details, 0x450AA0) ran again
-  # at every launch. The mode is set to the render size before each launch.
-  DEVICE="$GAMEDIR/gamedata/Savegame/device.cfg"
-  putdw() {  # little-endian dword $2 at byte $1 of device.cfg
-    printf "$(printf '\\x%02x\\x%02x\\x%02x\\x%02x' $(($2 & 255)) $((($2 >> 8) & 255)) $((($2 >> 16) & 255)) $((($2 >> 24) & 255)))" \
-      | dd of="$DEVICE" bs=1 seek="$1" conv=notrunc status=none
-  }
-  RW=${FO2_RENDER%x*}; RH=${FO2_RENDER#*x}
-  if [ -f "$DEVICE" ] && [ "$(stat -c %s "$DEVICE")" -ge 132 ] && [ "$RW" -gt 0 ] 2>/dev/null && [ "$RH" -gt 0 ] 2>/dev/null; then
-    putdw 120 "$RW"; putdw 124 "$RH"; putdw 128 32
   fi
 
   # Lowest visual settings at every launch (the handheld needs them all): textures, track detail and
@@ -192,13 +172,22 @@ fo2_settings() {
   # bindings (pad/am<guid>.dat) are installed once: a remap made later in the game's Controls menu is kept.
   # FO2_DIRECTINPUT_PAD=0 goes back to the keyboard of 1.x (digital steering).
   PAD_GUID=444956444950000000000000028e045e
-  if [ "${FO2_DIRECTINPUT_PAD:-1}" != "0" ] && [ -f "$OPTIONS" ]; then
-    sed -i -e 's/^\(Settings\.Control\.Controller *= *\)[0-9]*/\11/' \
+  # A fresh install has no options.cfg until the game writes it: the bindings go in anyway, and the runtime selects
+  # the gamepad itself for that first session.
+  if [ "${FO2_DIRECTINPUT_PAD:-1}" != "0" ]; then
+    [ -f "$OPTIONS" ] && sed -i -e 's/^\(Settings\.Control\.Controller *= *\)[0-9]*/\11/' \
            -e "s/^\(Settings\.Control\.ControllerGuid *= *\).*/\1\"$PAD_GUID\"/" "$OPTIONS"
     BINDINGS="$GAMEDIR/gamedata/Savegame/am$PAD_GUID.dat"
     if [ -f "$GAMEDIR/pad/am$PAD_GUID.dat" ] && [ ! -f "$GAMEDIR/gamedata/Savegame/.pad_bindings_v1" ]; then
       [ -f "$BINDINGS" ] && cp -f "$BINDINGS" "$BINDINGS.before-2.0"
       cp -f "$GAMEDIR/pad/am$PAD_GUID.dat" "$BINDINGS" && touch "$GAMEDIR/gamedata/Savegame/.pad_bindings_v1"
+      touch "$GAMEDIR/gamedata/Savegame/.pad_bindings_v2"
+    fi
+    # Since 2.4.0 the bindings follow the PlayStation 2 release: look back on L1 and the player list on L2 (the pad's
+    # buttons 4 and 10). Installed once over the 2.x ones (kept as .before-2.4); FO2_PAD_LAYOUT=pc keeps those.
+    if [ -f "$GAMEDIR/pad/am$PAD_GUID.dat" ] && [ ! -f "$GAMEDIR/gamedata/Savegame/.pad_bindings_v2" ] && [ "${FO2_PAD_LAYOUT:-ps2}" != "pc" ]; then
+      [ -f "$BINDINGS" ] && cp -f "$BINDINGS" "$BINDINGS.before-2.4"
+      cp -f "$GAMEDIR/pad/am$PAD_GUID.dat" "$BINDINGS" && touch "$GAMEDIR/gamedata/Savegame/.pad_bindings_v2"
     fi
   elif [ -f "$OPTIONS" ]; then
     sed -i 's/^\(Settings\.Control\.Controller *= *\)[0-9]*/\10/' "$OPTIONS"
@@ -230,6 +219,13 @@ fo2_settings() {
     done
   fi
 
+  # The clocks as the game starts, in log.txt (a system that refuses the writes above shows here).
+  for pol in /sys/devices/system/cpu/cpufreq/policy*; do
+    [ -f "$pol/scaling_cur_freq" ] && echo "CPU ${pol##*/}: $(cat "$pol/scaling_governor") $(( $(cat "$pol/scaling_cur_freq") / 1000 )) MHz (max $(( $(cat "$pol/scaling_max_freq") / 1000 )), hardware $(( $(cat "$pol/cpuinfo_max_freq") / 1000 )))"
+  done
+  for dev in /sys/class/devfreq/*; do
+    [ -f "$dev/cur_freq" ] && echo "devfreq ${dev##*/}: $(cat "$dev/governor" 2>/dev/null) $(( $(cat "$dev/cur_freq") / 1000000 )) MHz (min $(( $(cat "$dev/min_freq") / 1000000 )), max $(( $(cat "$dev/max_freq") / 1000000 )))"
+  done
   (
     while sleep 10; do
       { date +%T; free -m | sed -n 2,3p; } >> "$GAMEDIR/mem.txt"
@@ -269,19 +265,6 @@ fo2_settings() {
     [ -r "$CUR_TTY" ] && exec < "$CUR_TTY"
   fi
   chmod +x ./fo2.aarch64
-  # The update check's answer (started above): the game shows "Update available" for its first seconds.
-  if [ -n "$UPDATE_PID" ]; then
-    for i in 1 2 3 4; do kill -0 "$UPDATE_PID" 2>/dev/null || break; sleep 1; done
-    kill "$UPDATE_PID" 2>/dev/null
-    LATEST=$(cat "$UPDATE_TMP" 2>/dev/null); rm -f "$UPDATE_TMP"
-    CURRENT=$(./fo2.aarch64 --version 2>/dev/null)
-    if [ -n "$LATEST" ] && [ -n "$CURRENT" ] && newer "$LATEST" "$CURRENT"; then
-      export FO2_UPDATE_AVAILABLE="v$LATEST"
-      echo "Update available: v$LATEST (this port: v$CURRENT)"
-    else
-      echo "Update check: latest release ${LATEST:-unknown (offline?)}, this port v${CURRENT:-?}"
-    fi
-  fi
 }
 
 fo2_restore() {

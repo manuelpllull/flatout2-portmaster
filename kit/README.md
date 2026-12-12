@@ -12,7 +12,7 @@ launch. Nothing in it comes from the game: no lifted code, no catalogs, no binar
 | `sysroot/` | glibc 2.31, libgcc and libstdc++ 10: headers and link libraries | Debian bullseye arm64 |
 | `licenses/` | the `copyright` file of every package above | the packages themselves |
 
-On the handheld this runs by itself at the first launch: `FlatOut 2.sh` (through `tools/fo2_setup.sh`) starts `tools/patchscript` (through
+On the handheld this runs by itself at the first launch: `FlatOut 2.sh` (through `tools/fo2_setup`) starts `tools/patchscript` (through
 PortMaster's patcher screen, or on the text console without it) when `fo2.aarch64` is missing or `fo2.built` names
 other files than the current exe, `d3dx9_30.dll` and kit. The patchscript refuses a protected or packed exe
 (`fo2recomp check-exe`: a DRM wrapper's section, the entry point outside the code, or encrypted-looking code) and

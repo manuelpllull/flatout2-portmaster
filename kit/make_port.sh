@@ -14,10 +14,13 @@ lf() { tr -d '\r' < "$1" > "$2"; }   # (a Windows checkout has CRLF; PortMaster 
 
 lf "$REPO/port/FlatOut 2.sh" "$P/FlatOut 2.sh"
 for f in port.json README.md gameinfo.xml; do lf "$REPO/port/$f" "$P/$f"; done
-cp "$REPO/images/r36s.png" "$P/screenshot.png"; chmod 644 "$P/screenshot.png"
+cp "$REPO/images/screenshot.png" "$P/screenshot.png"; chmod 644 "$P/screenshot.png"   # r36s.png squeezed under PortMaster's 100 KB
+cp "$REPO/images/cover.png" "$P/cover.png"; chmod 644 "$P/cover.png"   # the cover: another race screenshot, also under 100 KB
 lf "$REPO/port/tools/patchscript" "$D/tools/patchscript"
-lf "$REPO/port/tools/fo2_setup.sh" "$D/tools/fo2_setup.sh"
+lf "$REPO/port/tools/fo2_setup" "$D/tools/fo2_setup"
 cp "$REPO"/port/pad/* "$D/pad/"
+mkdir -p "$D/gamedata"; printf "Copy the PC game here: FlatOut2.exe, the .bfs files and d3dx9_30.dll (or the whole game folder).
+" > "$D/gamedata/place_game_files_here.txt"
 
 # the kit: zlib, which every firmware's kernel mounts (the R36S's 4.4 kernel has no xz squashfs)
 mksquashfs "$K" "$D/fo2kit.squashfs" -comp gzip -Xcompression-level 9 -b 1048576 -all-root -quiet -no-progress

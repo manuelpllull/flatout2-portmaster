@@ -109,7 +109,7 @@ MOJODEF=$(echo $MOJODEF); GLESINC=$(echo $GLESINC); APPINC=$(echo $APPINC); APPD
     for s in host/main.cpp guest/guest_runtime.cpp guest/d3d9_bridge.cpp; do
         echo "$R/$s|-x c++ -std=c++17 $COPT $APPDEF $APPINC"
     done
-    for s in native/as2_native.c native/fo2_video.c; do echo "$R/$s|$COPT $APPDEF $APPINC"; done
+    for s in native/port_native.c native/fo2_video.c; do echo "$R/$s|$COPT $APPDEF $APPINC"; done
     for s in mojoshader.c mojoshader_common.c profiles/mojoshader_profile_common.c profiles/mojoshader_profile_glsl.c; do
         echo "$MOJO/$s|$COPT $MOJODEF -DNFS_R36S -DNFS_GLES -I$MOJO"
     done

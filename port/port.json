@@ -14,14 +14,14 @@
     ],
     "desc": "Demolition derby racing. The game's own code, recompiled for ARM64 on your console at the first launch.",
     "desc_md": null,
-    "inst": "Copy your FlatOut 2 (PC version 1.2, e.g. GOG or Zoom Platform) into ports/flatout2/gamedata, with d3dx9_30.dll. The first launch builds the game from these files: about 35 minutes on an R36S, once, with 400 MB free on the card.",
+    "inst": "Copy your FlatOut 2 (PC version 1.2, e.g. GOG or Zoom Platform) into ports/flatout2/gamedata. The GOG release has no d3dx9_30.dll: copy it from a Windows PC (C:\\Windows\\SysWOW64\\d3dx9_30.dll) into the same folder. The first launch builds the game from these files: about 35 minutes on an R36S, once, with 400 MB free on the card.",
     "inst_md": null,
     "genres": [
       "racing"
     ],
     "image": null,
     "rtr": false,
-    "exp": true,
+    "exp": false,
     "runtime": [],
     "min_glibc": "",
     "reqs": [],
