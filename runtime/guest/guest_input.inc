@@ -62,6 +62,7 @@ constexpr uint32_t padButtonCount=12;
 // in the low byte, our object index in bits 8..23, 0xffff = not on this pad).
 uint32_t padItemValue(const InputObject& object,const InputFormatObject& item){
     uint32_t index=(item.type>>8)&0xffff,category=item.type&0xff;
+    if(!(category&0x13)&&index<32&&autoSteerActive.load(std::memory_order_relaxed)&&(autoSteerButtons.load(std::memory_order_relaxed)>>index&1))return 0x80u;   // FO2_AUTOSTEER's buttons
     if(category&3){
         if(index>5)return 0;
         float v=index==0&&autoSteerActive.load(std::memory_order_relaxed)?autoSteerX.load(std::memory_order_relaxed):inputPad.axis[index];
@@ -76,8 +77,7 @@ uint32_t padItemValue(const InputObject& object,const InputFormatObject& item){
         static const uint32_t angles[3][3]={{31500,0,4500},{27000,0xffffffffu,9000},{22500,18000,13500}};
         return angles[inputPad.hatY+1][inputPad.hatX+1];
     }
-    const uint32_t buttons=inputPad.buttons|(autoSteerActive.load(std::memory_order_relaxed)?autoSteerButtons.load(std::memory_order_relaxed):0u);
-    return index<padButtonCount&&(buttons>>index&1)?0x80u:0u;
+    return index<padButtonCount&&(inputPad.buttons>>index&1)?0x80u:0u;
 }
 std::map<uint32_t,InputObject> inputObjects;
 std::map<uint32_t,uint32_t> inputMethodCalls;

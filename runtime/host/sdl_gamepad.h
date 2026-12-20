@@ -154,7 +154,7 @@ private:
     //          Select = C (camera), Start = Escape (pause), R2 / L3 = A / Z (manual gearbox up / down). With
     //          L1 look back and L2 player list, bound to the pad's buttons 5 and 11 by the game itself (port/pad), this
     //          is the PlayStation 2 release's layout (its OptionsMenu.bed, layout 1) by position, plus the PC's gearbox.
-    //          FO2_PAD_LAYOUT=pc: L2 = gear down as up to 2.3.0 (the launcher then keeps the 2.x bindings).
+    //          FO2_PAD_LAYOUT=pc: L2 = gear down as before (the launcher then keeps the earlier bindings).
     // NFSU2's mapping further down is no longer used.
     // FO2_PAD_KEYS=0: no keys at all (the game then only has the pad itself, see FO2_DIRECTINPUT_PAD).
     static bool padOffered() { static const bool on = [] { const char* e = std::getenv("FO2_DIRECTINPUT_PAD"); return !(e && e[0] == '0'); }(); return on; }

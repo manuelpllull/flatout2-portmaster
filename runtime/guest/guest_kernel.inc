@@ -259,7 +259,7 @@ uint64_t realCounter() {return static_cast<uint64_t>(std::chrono::duration_cast<
 // The game's clock, held back on slow race frames. FlatOut 2 steps its physics at a fixed 100 Hz and catches up with
 // all the time a frame took, so a slow frame makes the next one run more steps and be slower still: on the R36S in the
 // pack the slowest 1% of frames were such chains (5-7 steps, 47-60 ms; after a 130 s pause, frames of 20-25 s that
-// never recovered). In a race the clock follows real time for up to FO2_MAX_FRAME_MS (default 40; 0 = real time)
+// never recovered). In a race the clock follows real time for up to FO2_MAX_FRAME_MS (off by default: 0 = real time; 40 is a good value to try)
 // after each frame is shown, then holds until the next one is: a frame never brings more game time than that (40 ms =
 // 4 physics steps), and the game runs briefly in slow motion instead of sinking. The clock is continuous and never
 // goes back; it holds at most until 1 s after the last frame shown, then follows real time again, and it is not held
@@ -268,7 +268,7 @@ uint64_t realCounter() {return static_cast<uint64_t>(std::chrono::duration_cast<
 struct GameClock {std::mutex m;uint64_t baseReal=0,baseVirt=0;bool hold=false;};
 GameClock gameClock;
 uint64_t gameClockCap(){
-    static const uint64_t cap=[]{const char* e=std::getenv("FO2_MAX_FRAME_MS");return uint64_t(e?std::strtoul(e,nullptr,10):40)*1000000ull;}();
+    static const uint64_t cap=[]{const char* e=std::getenv("FO2_MAX_FRAME_MS");return uint64_t(e?std::strtoul(e,nullptr,10):0)*1000000ull;}();
     return cap;
 }
 uint64_t gameTimeAt(uint64_t real){   // gameClock.m held

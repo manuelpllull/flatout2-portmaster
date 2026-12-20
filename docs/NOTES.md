@@ -15,12 +15,12 @@ Dates: November 2026.
 | `d3dx9_30.dll` | Microsoft D3DX (April 2006). The exe imports `D3DXCreateEffect`, `D3DXLoadSurfaceFromMemory`, `D3DXSaveSurfaceToFileA` |
 | `data.bfs` (2.47 GB), `langpack.bfs`, `zoom_platform.bfs` | the game's archives (`filesystem` lists them). Over 2 GB: file offsets must stay unsigned |
 
-**Data actually used: the CD release** (folder "FlatOut 2 No-Steam (Windows Version)"): `fo2a.bfs` (1.86 GB),
+**Data first used: the retail CD release with patch 1.2**: `fo2a.bfs` (1.86 GB),
 `fo2b.bfs` (1.21 GB), `fo2c.bfs`, `patch1.bfs` (patch 1.2) and their `filesystem` / `patch` lists, with
 `FlatOut2.exe` and `d3dx9_30.dll` from above: the CD's own exe cannot be lifted, and this exe is
-the same build without the copy protection. Nothing else of the Zoom release is used; the port's package
-holds only the exe, D3DX and the CD's files. With these archives the boot reaches the same point
+the same build without the copy protection. With these archives the boot reaches the same point
 (`D3DXCreateEffect`).
+Since then the port runs on the GOG / Zoom data, and its releases hold none of the game's files.
 
 ## 2. What the exe needs
 

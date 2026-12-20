@@ -86,7 +86,7 @@ $objs = @(Get-ChildItem "$Out\obj\*.o" | ForEach-Object FullName) + @(Get-ChildI
 # (the shared libraries by path: zig's driver does not pass -l:<file> through)
 $link = @('c++', '-o', "$Out\fo2.aarch64") + $target + $objs + @("$DevLibs\libSDL2-2.0.so.0",
     "$Out\stubs\libGLESv2.so.2", "$Out\stubs\libEGL.so.1", '-lpthread', '-ldl', '-lm', '-rdynamic', '-no-pie',
-    '-Wl,--allow-shlib-undefined')
+    '-Wl,--allow-shlib-undefined', '-Wl,--strip-debug')   # no debug info in the shipped binary (it held the build machine's paths)
 if ($OrderFile) { $link += @("-Wl,-T,$OrderFile") }   # a linker script: SECTIONS { .text.hot : { *(.text.<function>) ... } } INSERT BEFORE .text;
 $result = & $Zig @link 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) {

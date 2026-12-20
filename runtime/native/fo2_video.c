@@ -38,6 +38,8 @@ static int ff_state;   /* 0 not tried, 1 loaded, -1 not available */
 
 int fo2_video_available(void) {
     static const char* const pairs[][2] = {
+        {"libavcodec.so.63", "libavutil.so.61"},   /* ROCKNIX 2026-12 */
+        {"libavcodec.so.62", "libavutil.so.60"},
         {"libavcodec.so.61", "libavutil.so.59"},
         {"libavcodec.so.60", "libavutil.so.58"},
         {"libavcodec.so.59", "libavutil.so.57"},

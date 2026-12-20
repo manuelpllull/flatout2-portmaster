@@ -1876,9 +1876,10 @@ static void* fo2OpenSpyGameId() {
 }
 
 // The port's own options, in the game's menus (FO2_PORT_OPTIONS=0 leaves them as they are): "Frame rate limit"
-// (30 / 60 / 90 / 120) at the end of Game options and "Face buttons" (standard / swapped) in Controller options. The
+// (30 / 60 / 90 / 120) and "Render scale" (100 / 90 / 75 / 50 %) at the end of Game options and "Face buttons" (standard / swapped) in Controller options. The
 // Lua added to OptionsMenu.bed (fo2OptionsMenuScript) reports a choice through GetPaletteColor (hook 0x4622DA) with
-// a number no palette index reaches: 4607890 + 0/1 for the buttons, 4607900 + the limit for the frame rate.
+// a number no palette index reaches: 4607890 + 0/1 for the buttons, 4607900 + the limit for the frame rate,
+// 4608000 + the percent for the render scale.
 // The limit applies at once and is kept in frame_cap.txt next to the game (it then wins over the launcher's --cap);
 // the buttons are swapped by the host (main.cpp, swap_buttons.txt, the same switch as Select + L1).
 static bool fo2PortOptionsEnabled() {
@@ -1897,9 +1898,35 @@ extern "C" void fo2SetNativeSize(uint32_t width, uint32_t height, unsigned perce
 static void (*fo2FaceSwapSet)(int) = nullptr;
 static int (*fo2FaceSwapGet)() = nullptr;
 extern "C" void fo2SetFaceSwapHandlers(void (*set)(int), int (*get)()) { fo2FaceSwapSet = set; fo2FaceSwapGet = get; }
+// Menus on a screen that is not 4:3, with the widescreen on (options menu, "Menus"): stretched to the whole screen as
+// before 2.4 (1, the default) or kept 4:3 with black bars (0). Races are not touched: their 3D is widened, their HUD
+// goes to the edges. The 2D draws read it at once (d3d9_gles.cpp, decideWide); kept in menu_stretch.txt, or set with
+// FO2_MENU_STRETCH=0/1 until a choice is made.
+constexpr uint32_t portMenuCode = 4607895u;   // + 0 (4:3) / 1 (stretched)
+static std::atomic<int> fo2MenuStretchState{-1};
+extern "C" int fo2MenuStretch() {
+    int v = fo2MenuStretchState.load(std::memory_order_relaxed);
+    if (v >= 0) return v;
+    v = 1;
+    if (const char* e = std::getenv("FO2_MENU_STRETCH"); e && (e[0] == '0' || e[0] == '1')) v = e[0] - '0';
+    if (FILE* f = std::fopen("menu_stretch.txt", "r")) { const int c = std::fgetc(f); std::fclose(f); if (c == '0' || c == '1') v = c - '0'; }
+    fo2MenuStretchState.store(v, std::memory_order_relaxed);
+    return v;
+}
+static bool fo2MenuEntryShown() {   // only where it changes something: widescreen on, a screen that is not 4:3
+    const char* e = std::getenv("FO2_WIDESCREEN");
+    return !(e && e[0] == '0') && fo2NativeW && fo2NativeH && fo2NativeW * 3 != fo2NativeH * 4;
+}
 
 static bool fo2PortSetting() {
     const uint32_t code = g_eax;
+    if (code == portMenuCode || code == portMenuCode + 1) {
+        fo2MenuStretchState.store(int(code - portMenuCode), std::memory_order_relaxed);
+        if (FILE* f = std::fopen("menu_stretch.txt", "w")) { std::fprintf(f, "%u\n", code - portMenuCode); std::fclose(f); }
+        NFS_RUNTIME_LOG(ANDROID_LOG_INFO, "NFSU2", "[FO2] menus %s (options menu)", code == portMenuCode ? "4:3" : "stretched to the screen");
+        g_eax = 34;
+        return true;
+    }
     if (code == portSwapCode || code == portSwapCode + 1) {
         if (fo2FaceSwapSet) fo2FaceSwapSet(int(code - portSwapCode));
         g_eax = 34;   // a valid palette index for the unused return value
@@ -1917,21 +1944,22 @@ static bool fo2PortSetting() {
         setGuestFrameLimit(fps);
         if (FILE* f = std::fopen("frame_cap.txt", "w")) { std::fprintf(f, "%u\n", fps); std::fclose(f); }
         NFS_RUNTIME_LOG(ANDROID_LOG_INFO, "NFSU2", "[FO2] frame rate limit %u FPS (options menu)", fps);
-        g_eax = 34;
+        g_eax = 34;   // a valid palette index for the unused return value
         return true;
     }
     return false;
 }
 
 // Lua added at the end of OptionsMenu.bed: runs in that chunk, so it sees the file's locals (the option tables,
-// TYPE_VALUE). The two items have no Settings entry: their value lives here, set from the runtime's current state.
+// TYPE_VALUE). The items have no Settings entry: their value lives here, set from the runtime's current state.
 static std::string fo2OptionsMenuScript() {
     const unsigned cap = frameLimit.load(std::memory_order_relaxed);
     unsigned capIndex = 1;   // 60, also for "uncapped" and other values until the player picks one
     for (unsigned i = 0; i < 4; ++i) if (kPortCaps[i] == cap) capIndex = i;
     const int swap = fo2FaceSwapGet ? fo2FaceSwapGet() : 0;
     char head[512];
-    int n = std::snprintf(head, sizeof head, "\nlocal portCap, portSwap = %u, %d\n", capIndex, swap ? 1 : 0);
+    int n = std::snprintf(head, sizeof head, "\nlocal portCap, portSwap, portMenus = %u, %d, %s\n", capIndex, swap ? 1 : 0,
+                          fo2MenuEntryShown() ? (fo2MenuStretch() ? "0" : "1") : "nil");
     // render scale: the entry's values name the size each gives (nil: no entry, the size was set with FO2_RENDER)
     if (fo2ScalePct && fo2NativeW && fo2NativeH) {
         unsigned scaleIndex = 0;
@@ -1959,6 +1987,11 @@ static std::string fo2OptionsMenuScript() {
     scaleItem = { title=W("RENDER SCALE (RESTART)"), type=TYPE_VALUE, category="", setting="", data = names }
     table.insert(options_game_pc, 7, scaleItem)
   end
+  local menusItem
+  if portMenus then
+    menusItem = { title=W("MENUS"), type=TYPE_VALUE, category="", setting="", data = { W("Full screen"), W("4:3") } }
+    table.insert(options_game_pc, 7, menusItem)
+  end
   table.insert(options_controller, swapItem)
   local function bind(item, get, set)
     local o = item.frame and item.frame.value
@@ -1971,9 +2004,12 @@ static std::string fo2OptionsMenuScript() {
   function menu_options.init(self)
     init(self)
     bind(capItem, function() return portCap end, function(v) portCap = v; GetPaletteColor(4607900 + caps[v + 1]) end)
-    bind(swapItem, function() return portSwap end, function(v) portSwap = v; GetPaletteColor(4607890 + v) end)
     if scaleItem then
       bind(scaleItem, function() return portScale end, function(v) portScale = v; GetPaletteColor(4608000 + portScales[v + 1][1]) end)
+    end
+    bind(swapItem, function() return portSwap end, function(v) portSwap = v; GetPaletteColor(4607890 + v) end)
+    if menusItem then
+      bind(menusItem, function() return portMenus end, function(v) portMenus = v; GetPaletteColor(4607895 + 1 - v) end)
     end
   end
 end
@@ -2116,7 +2152,10 @@ static void fo2MultiplayerMenuScriptRead() {
             static const std::string multiplayer = fo2MultiplayerMenuScript();
             script = &multiplayer;
         } else if (chunk.find("--// OptionsMenu.bed\r") != std::string_view::npos && fo2PortOptionsEnabled()) {
-            static const std::string options = fo2OptionsMenuScript();
+            // Built again at each read: the game reloads this script after a race, and the entry must show the
+            // limit chosen since (a copy made once kept showing the first value).
+            static std::string options;
+            options = fo2OptionsMenuScript();
             script = &options;
         } else if (chunk.find("--// main.bed\r") != std::string_view::npos && fo2PadGlyphsEnabled()) {
             static const std::string mainScript = fo2MainScript();

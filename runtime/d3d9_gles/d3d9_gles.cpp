@@ -4226,6 +4226,7 @@ void IDirect3DDevice9GLES::noteBufferReads(UINT firstVertex, UINT vertices, UINT
 }
 
 extern "C" int fo2InRaceC();   // guest_runtime.cpp: the race physics ran in the last 300 ms
+extern "C" int fo2MenuStretch();   // guest_runtime.cpp: the 2D outside races is stretched to the screen (options menu)
 // Widescreen, per draw (with wideScale): the game draws its 2D (HUD, menus, fades) as flat geometry (w = 1) through the
 // same shaders as its 3D. Its box on the screen is worked out here from the vertices (programmable: c0..c3 as the
 // game's transform; fixed function: the WVP or pre-transformed pixels). A 2D draw over the whole picture without a
@@ -4310,6 +4311,9 @@ void IDirect3DDevice9GLES::decideWide(const void* upData, UINT upStride, INT fir
         if (base[0] < 1.0f && mnx <= -0.98f && mxx >= 0.98f) m_wideDraw[0] = 1.0f;
         if (base[1] < 1.0f && mny <= -0.98f && mxy >= 0.98f) m_wideDraw[1] = 1.0f;
     }
+    // Outside races, the menus' 2D (layouts, loading screens, videos) is stretched to the whole screen unless the player
+    // chose 4:3 in the options: the 3D behind (the garage's car) keeps its shape.
+    if (!fo2InRaceC() && fo2MenuStretch()) { m_wideDraw[0] = m_wideDraw[1] = 1.0f; m_wideDraw[2] = m_wideDraw[3] = 0.0f; return; }
     static const bool anchor = [] { const char* e = std::getenv("FO2_HUD_EDGES"); return !e || e[0] != '0'; }();
     if (!anchor || !fo2InRaceC()) return;
     if (m_wideDraw[0] < 1.0f && mxx - mnx < 1.2f) {
