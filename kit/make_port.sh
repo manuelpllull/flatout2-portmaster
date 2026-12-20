@@ -3,8 +3,8 @@
 # made by build_devkit.sh. Nothing in it comes from the game: the player's console builds fo2.aarch64.
 #   bash kit/make_port.sh <kit dir> <out dir> [--whole]
 # <out>/flatout2/ gets port.json, README.md, gameinfo.xml, screenshot.png, "FlatOut 2.sh" and flatout2/ (the kit as
-# fo2kit.squashfs in 50 MB .part.NNN chunks, as PortMaster-New keeps files of 90 MB or more; --whole keeps it in
-# one piece, for a test zip), its fo2kit.version, tools/, pad/ and licenses/ (flat, one LICENSE.<component>.txt each).
+# fo2kit.squashfs and fo2kit-zstd.squashfs; one of 90 MB or more goes in 50 MB .part.NNN chunks, as PortMaster-New
+# keeps no larger file; --whole keeps it in one piece, for a test zip), its fo2kit.version, tools/, pad/ and licenses/ (flat, one LICENSE.<component>.txt each).
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 K=$(cd "$1" && pwd); OUT=$2; WHOLE=${3:-}
@@ -19,16 +19,21 @@ cp "$REPO/images/cover.png" "$P/cover.png"; chmod 644 "$P/cover.png"   # the cov
 lf "$REPO/port/tools/patchscript" "$D/tools/patchscript"
 lf "$REPO/port/tools/fo2_setup" "$D/tools/fo2_setup"
 cp "$REPO"/port/pad/* "$D/pad/"
-mkdir -p "$D/gamedata"; printf "Copy the PC game here: FlatOut2.exe, the .bfs files and d3dx9_30.dll (or the whole game folder).
+mkdir -p "$D/gamedata"; printf "Copy EVERYTHING from your game folder here (FlatOut2.exe, the .bfs files, \"filesystem\" and \"patch\"), plus d3dx9_30.dll.
 " > "$D/gamedata/place_game_files_here.txt"
 
-# the kit: zlib, which every firmware's kernel mounts (the R36S's 4.4 kernel has no xz squashfs)
+# The kit, twice: no one squashfs compression mounts everywhere. gzip for the R36S's 4.4 kernel (no xz/zstd squashfs
+# there), zstd for kernels without zlib squashfs (Knulli on the Allwinner A133, seen on a MagicX Zero 28: its own
+# rootfs is zstd). The launcher tries each (tools/patchscript). Same tree for both; the version is the gzip image's.
 mksquashfs "$K" "$D/fo2kit.squashfs" -comp gzip -Xcompression-level 9 -b 1048576 -all-root -quiet -no-progress
+mksquashfs "$K" "$D/fo2kit-zstd.squashfs" -comp zstd -Xcompression-level 19 -b 1048576 -all-root -quiet -no-progress
 md5sum < "$D/fo2kit.squashfs" | cut -c1-12 > "$D/fo2kit.version"
-if [ "$WHOLE" != "--whole" ] && [ "$(stat -c %s "$D/fo2kit.squashfs")" -ge 90000000 ]; then   # (90 MB read the strict way)
-    split -b 50M -d -a 3 --numeric-suffixes=1 "$D/fo2kit.squashfs" "$D/fo2kit.squashfs.part."
-    rm "$D/fo2kit.squashfs"
-fi
+for img in "$D/fo2kit.squashfs" "$D/fo2kit-zstd.squashfs"; do
+    if [ "$WHOLE" != "--whole" ] && [ "$(stat -c %s "$img")" -ge 90000000 ]; then   # (90 MB read the strict way)
+        split -b 50M -d -a 3 --numeric-suffixes=1 "$img" "$img.part."
+        rm "$img"
+    fi
+done
 
 # licenses, flat: the port, its runtime's third parties, and everything in the kit
 L=$D/licenses

@@ -2,7 +2,7 @@
 
 Thanks to Bugbear Entertainment for FlatOut 2. This port runs the game's own code, statically recompiled to ARM64.
 It ships no game files and no code built from the game: the first launch builds `fo2.aarch64` on your console from
-your own `FlatOut2.exe` and `d3dx9_30.dll`, with the compiler kit in `fo2kit.squashfs` (about 35 minutes on an R36S,
+your own `FlatOut2.exe` and `d3dx9_30.dll`, with the compiler kit in `fo2kit.squashfs` (or `fo2kit-zstd.squashfs`) (about 35 minutes on an R36S,
 once; it needs 400 MB free on the card and 30% battery or the charger). A build cut short carries on at the next launch.
 
 The game must be version 1.2 (v2.1.0.9), such as the GOG or Zoom Platform release. Copies protected by a DRM

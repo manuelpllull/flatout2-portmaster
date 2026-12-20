@@ -17,7 +17,7 @@ PortMaster's patcher screen, or on the text console without it) when `fo2.aarch6
 other files than the current exe, `d3dx9_30.dll` and kit. The patchscript refuses a protected or packed exe
 (`fo2recomp check-exe`: a DRM wrapper's section, the entry point outside the code, or encrypted-looking code) and
 another build than 1.2 (a hash of the code section; `FO2_ANY_EXE=1` lets one through), wants
-400 MB free on the card and 30% battery or the charger, mounts `fo2kit.squashfs`, then lifts and compiles into
+400 MB free on the card and 30% battery or the charger, mounts `fo2kit.squashfs` (or its zstd copy, `fo2kit-zstd.squashfs`, on kernels without gzip squashfs), then lifts and compiles into
 `build/` and installs `fo2.aarch64`. A run cut short keeps a finished lift and the compiled objects; a resumed
 compile that fails is redone from scratch once (an object a power cut left half written). Below 560 MB of free
 memory the Cranelift stages use one thread (`FO2_THREADS`). By hand:

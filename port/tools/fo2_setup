@@ -53,6 +53,27 @@ fo2_files() {
       return 1
     fi
   fi
+  # The game's data: "filesystem" (no extension) names the .bfs archives to open, "patch" the patch's. Without them the
+  # game stops at "Failed to load binary database 'data/Database/FlatOut2.db'" after a black screen. An unpacked
+  # install (loose data/database/flatout2.db) needs none of them.
+  echo "gamedata: $(ls gamedata | tr '\n' ' ')"
+  have() { [ -n "$(find gamedata -maxdepth 1 -type f -iname "$1" 2>/dev/null | head -1)" ]; }
+  if [ -z "$(find gamedata -maxdepth 3 -type f -ipath 'gamedata/data/database/flatout2.db' 2>/dev/null)" ]; then
+    MISSING=""
+    have filesystem || MISSING="filesystem"
+    for list in $(find gamedata -maxdepth 1 -type f \( -iname filesystem -o -iname patch \) 2>/dev/null); do
+      for archive in $(tr -d '\r' < "$list"); do
+        have "$archive" || MISSING="$MISSING $archive"
+      done
+    done
+    MISSING="${MISSING# }"
+    if [ -n "$MISSING" ]; then
+      echo "Game files missing from $GAMEDIR/gamedata/: $MISSING"
+      fo2_say "FlatOut 2: game files are missing: $MISSING. Copy EVERYTHING from your game's folder into ports/flatout2/gamedata/ (also the files without an extension), then start the port again."
+      sleep 10
+      return 1
+    fi
+  fi
   mkdir -p gamedata/Savegame
 }
 
@@ -67,7 +88,7 @@ fo2_build() {
   case "$(uname -m)" in aarch64|arm64) ;; *) echo "FlatOut 2 needs 64-bit ARM Linux"; return 1 ;; esac
   DLL=$(find gamedata -maxdepth 1 -type f -iname d3dx9_30.dll | head -1)
   FO2_STAMP="exe=$EXE_MD5 dll=$(md5sum "$DLL" | cut -d' ' -f1) kit=$(cat fo2kit.version 2>/dev/null || wc -c < fo2kit.squashfs 2>/dev/null | tr -d " ")"
-  if [ -f fo2kit.squashfs ] && { [ ! -f fo2.aarch64 ] || [ "$(cat fo2.built 2>/dev/null)" != "$FO2_STAMP" ]; }; then
+  if { [ -f fo2kit.squashfs ] || [ -f fo2kit-zstd.squashfs ]; } && { [ ! -f fo2.aarch64 ] || [ "$(cat fo2.built 2>/dev/null)" != "$FO2_STAMP" ]; }; then
     echo "Building fo2.aarch64 ($FO2_STAMP)"
     export GAMEDIR EXE="$GAMEDIR/$EXE" DLL="$GAMEDIR/$DLL" FO2_STAMP ESUDO controlfolder DEVICE_ARCH
     grep -q '^FO2_ANY_EXE=1' fo2.env 2>/dev/null && export FO2_ANY_EXE=1   # lift another build of the game anyway
