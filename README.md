@@ -112,6 +112,7 @@ The game's own Options > Controls menu can remap the controls and set the steeri
 
 - **Options > Game options > Render scale:** 100% (the screen's own resolution, the default on every console), 90, 75 or 50%, each shown with the size it gives. It applies at the next start (`render_scale.txt`). A lower scale is faster and softer.
 - **Options > Game options > Frame rate limit:** 30, 60 (default), 90 or 120 FPS. It applies at once and is kept (`frame_cap.txt`). The screen's refresh rate still limits what you see.
+- **Options > Game options > Menus:** *4:3* (the default: menus and loading screens keep the game's shape, with bars) or *Full screen* (stretched to a wide or square screen). Races are not affected. Shown only on screens that are not 4:3 (`menu_stretch.txt`).
 - **Options > Controller options > Face buttons:** *Swapped* exchanges A/B and X/Y, for systems that report them the other way round (the same as Select + L1).
 
 | Combination | Action |
@@ -175,6 +176,8 @@ Optional file `ports/flatout2/fo2.env`, one `VARIABLE=value` per line:
 | `FO2_RENDER=640x480` | Render size, any shape (by default the screen's own, times the render scale) |
 | `FO2_RENDER_SCALE=75` | Render scale in percent until one is chosen in the options |
 | `FO2_WIDESCREEN=0` | No shape correction: the picture is 4:3 with black bars on screens of another shape (`FO2_STRETCH=1`: stretched, as up to 2.3.0) |
+| `FO2_MENU_STRETCH=1` | Menus stretched to the screen until a choice is made in the options (0, the default: 4:3 with bars) |
+| `FO2_MAX_FRAME_MS=0` | Game-clock cap off: in a race a slow frame brings all its game time (more physics steps) instead of at most 40 ms of it (the default; brief slow motion instead) |
 | `FO2_HUD_EDGES=0` | Race HUD in the 4:3 middle of a wide or square screen instead of at its edges |
 | `FO2_SWAP_ABXY=1` | Start with A/B and X/Y swapped |
 | `FO2_BUTTON_LABELS=xbox` | Button letters in the menus for a console labelled like an Xbox pad (A at the bottom). `playstation` shows the PS2's symbols, `keys` the PC's keyboard keys. Default `nintendo` (B at the bottom) |

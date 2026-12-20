@@ -166,6 +166,9 @@ fo2_settings() {
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/var/run}"   # PipeWire's socket on Knulli
   [ -n "$sdl_controllerconfig" ] && export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
   [ "${ANALOG_STICKS:-}" = "0" ] && export FO2_NO_STICKS="${FO2_NO_STICKS:-1}"   # a console without sticks: only its d-pad steers
+  # This port's defaults (the runtime's are upstream's): menus 4:3 with bars until the player picks in Options > Game
+  # options > Menus, and the race game-clock cap at 40 ms. fo2.env can set either.
+  export FO2_MENU_STRETCH="${FO2_MENU_STRETCH:-0}" FO2_MAX_FRAME_MS="${FO2_MAX_FRAME_MS:-40}"
   export NFSU2_SHOW_FPS="${FO2_SHOW_FPS:-0}"              # FPS counter, hidden at launch (L2 + R2 or Select + R3 toggles it)
   # fo2.env next to the binary: optional VAR=value lines (# comments), exported before the launch, to try the
   # runtime's switches without editing this script (e.g. FO2_GPU_STRETCH=0, FO2_CPUID_EDX_OFF=800000).
